@@ -1,5 +1,14 @@
 import { useState } from "react";
-import { RotateCcw, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  CircleSlash,
+  Clock,
+  LoaderCircle,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
 import { active, api, label, refresh, size, useJobs, type Job } from "./data";
 import { Action, Dialog, askMessage, State } from "./controls";
 const phases: Record<string, string> = {
@@ -24,13 +33,34 @@ export const time = (j: Job) =>
   });
 type Notify = { notify: (msg: string) => void };
 
+export function StatusIcon({ status: state }: { status: string }) {
+  switch (state) {
+    case "running":
+      return <LoaderCircle className="spin" />;
+    case "queued":
+      return <Clock />;
+    case "done":
+      return <CheckCircle2 />;
+    case "failed":
+    case "interrupted":
+      return <AlertCircle />;
+    case "conflict":
+      return <AlertTriangle />;
+    case "canceled":
+      return <CircleSlash />;
+    default:
+      return null;
+  }
+}
+
+type TransferAction = "cancelTransfer" | "retryTransfer" | "clearTransfer";
+
 function HistoryList({ jobs, notify }: { jobs: Job[] } & Notify) {
-  const [pending, set] = useState("");
-  async function act(
-    id: string,
-    key: "cancelTransfer" | "retryTransfer" | "clearTransfer",
-  ) {
-    set(id);
+  const [pending, set] = useState<{ id: string; key: TransferAction } | null>(
+    null,
+  );
+  async function act(id: string, key: TransferAction) {
+    set({ id, key });
     try {
       await api(key, { id });
       await refresh("jobs");
@@ -40,22 +70,30 @@ function HistoryList({ jobs, notify }: { jobs: Job[] } & Notify) {
     } catch (e) {
       notify(askMessage(e));
     } finally {
-      set("");
+      set(null);
     }
   }
+  const isActing = (id: string, key: TransferAction) =>
+    pending?.id === id && pending.key === key;
   if (!jobs.length) return <State text="暂无传输记录" />;
   return (
     <>
       {jobs.map((j) => (
         <article key={j.id}>
           <div className="line">
-            <strong className={j.status}>{status[j.status]}</strong>
+            <strong className={"status-label " + j.status}>
+              <StatusIcon status={j.status} />
+              {status[j.status]}
+            </strong>
             <small>{time(j)}</small>
             {active(j) ? (
               <button
                 disabled={!!pending}
                 onClick={() => act(j.id, "cancelTransfer")}
               >
+                {isActing(j.id, "cancelTransfer") && (
+                  <LoaderCircle className="spin" />
+                )}
                 取消
               </button>
             ) : (
@@ -65,7 +103,9 @@ function HistoryList({ jobs, notify }: { jobs: Job[] } & Notify) {
                     disabled={!!pending}
                     onClick={() => act(j.id, "retryTransfer")}
                   >
-                    <RotateCcw />
+                    <RotateCcw
+                      className={isActing(j.id, "retryTransfer") ? "spin" : ""}
+                    />
                     重试
                   </button>
                 )}
@@ -74,7 +114,11 @@ function HistoryList({ jobs, notify }: { jobs: Job[] } & Notify) {
                   disabled={!!pending}
                   onClick={() => act(j.id, "clearTransfer")}
                 >
-                  <Trash2 />
+                  {isActing(j.id, "clearTransfer") ? (
+                    <LoaderCircle className="spin" />
+                  ) : (
+                    <Trash2 />
+                  )}
                 </button>
               </>
             )}

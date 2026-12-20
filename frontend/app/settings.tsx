@@ -3,11 +3,12 @@ import {
   HardDrive,
   Plus,
   Pencil,
+  RefreshCw,
   Trash2,
   Check,
   ArrowRightLeft,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   api,
   shortSourceLabel,
@@ -20,6 +21,9 @@ import {
 import { Action, Dialog } from "./controls";
 
 function RootForm({ data, done }: { data: Workspace; done: () => void }) {
+  const [spinning, setSpinning] = useState(false);
+  const spinTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(spinTimer.current), []);
   const options = data.shares.filter(
     (p) => !data.sources.some((s) => s.path === p),
   );
@@ -47,8 +51,14 @@ function RootForm({ data, done }: { data: Workspace; done: () => void }) {
       <button
         type="button"
         className="link"
-        onClick={() => refresh("workspace")}
+        onClick={() => {
+          setSpinning(true);
+          window.clearTimeout(spinTimer.current);
+          spinTimer.current = window.setTimeout(() => setSpinning(false), 550);
+          void refresh("workspace");
+        }}
       >
+        <RefreshCw className={spinning ? "spin" : ""} />
         重新检测
       </button>
     </Action>
@@ -127,7 +137,7 @@ export function Setup({ data }: { data: Workspace }) {
       <section>
         <div className="intro">
           <HardDrive />
-          <ArrowRightLeft />
+          <ArrowRightLeft className="nudge-x" />
           <Cloud />
         </div>
         <h1>连接 NAS 与云盘</h1>

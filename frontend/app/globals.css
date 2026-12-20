@@ -758,6 +758,15 @@ progress {
     width: 90%;
   }
 }
+.status-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.status-label svg {
+  width: 15px;
+  height: 15px;
+}
 @media (prefers-reduced-motion: no-preference) {
   .spin {
     animation: spin 1s linear infinite;
@@ -766,6 +775,38 @@ progress {
     to {
       transform: rotate(360deg);
     }
+  }
+  .pulse-transfer {
+    animation: pulse-transfer 1.4s ease-in-out infinite;
+  }
+  @keyframes pulse-transfer {
+    0%,
+    100% {
+      transform: translateY(0);
+      opacity: 1;
+    }
+    50% {
+      transform: translateY(-1.5px);
+      opacity: 0.72;
+    }
+  }
+  .nudge-x {
+    animation: nudge-x 2.4s ease-in-out infinite;
+  }
+  @keyframes nudge-x {
+    0%,
+    100% {
+      transform: translateX(0);
+    }
+    50% {
+      transform: translateX(2.5px);
+    }
+  }
+  .theme-icon {
+    transition: transform 0.25s ease;
+  }
+  button:hover .theme-icon {
+    transform: rotate(18deg) scale(1.06);
   }
   .actions,
   .drawer,

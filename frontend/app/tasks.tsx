@@ -1,6 +1,14 @@
 import { useRows } from "./virtual";
 import { useState } from "react";
-import { ChevronRight, Folder, Plus, Play, Pencil, Trash2 } from "lucide-react";
+import {
+  ChevronRight,
+  Folder,
+  LoaderCircle,
+  Pencil,
+  Play,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import {
   api,
   active,
@@ -19,7 +27,7 @@ import {
 } from "./data";
 import { Dialog, Action, Crumbs, State, askMessage } from "./controls";
 
-import { History, status, time } from "./history";
+import { History, status, StatusIcon, time } from "./history";
 type Notify = { notify: (msg: string, action?: "activity") => void };
 function Picker({
   options,
@@ -211,8 +219,8 @@ export function Tasks({
                     }
                   }}
                 >
-                  <Play />
-                  立即同步
+                  {busy ? <LoaderCircle className="spin" /> : <Play />}
+                  {busy ? "同步中" : "立即同步"}
                 </button>
                 <button
                   title="编辑任务"
@@ -235,7 +243,8 @@ export function Tasks({
                 {label(t.source, source(t.source)?.name)} →{" "}
                 {label(t.target, source(t.target)?.name)}
               </p>
-              <small className={last?.status}>
+              <small className={"status-label " + (last?.status || "")}>
+                {last && <StatusIcon status={last.status} />}
                 {last ? status[last.status] + " · " + time(last) : "尚未运行"}
               </small>
               <TaskHistory id={t.id} notify={notify} />

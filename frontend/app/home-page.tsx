@@ -16,6 +16,7 @@ import {
   ArrowDownToLine,
   ArrowUp,
   ArrowDown,
+  LoaderCircle,
   FileImage,
   FileText,
   FileVideo,
@@ -73,7 +74,10 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
     anchor = useRef(-1);
   const [modal, open] = useState(""),
     [over, hover] = useState(""),
-    [sending, send] = useState(false);
+    [sending, send] = useState(false),
+    [spinning, setSpinning] = useState(false),
+    spinTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(spinTimer.current), []);
 
   const list = useMemo(
     () =>
@@ -210,11 +214,14 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
           title="刷新"
           disabled={files.isFetching}
           onClick={() => {
+            setSpinning(true);
+            window.clearTimeout(spinTimer.current);
+            spinTimer.current = window.setTimeout(() => setSpinning(false), 550);
             files.refetch();
             if (local) refresh("workspace");
           }}
         >
-          <RefreshCw className={files.isFetching ? "spin" : ""} />
+          <RefreshCw className={files.isFetching || spinning ? "spin" : ""} />
         </button>
         <button
           disabled={readOnly}
@@ -417,7 +424,13 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
               )
             }
           >
-            {local ? <ArrowUpFromLine /> : <ArrowDownToLine />}
+            {sending ? (
+              <LoaderCircle className="spin" />
+            ) : local ? (
+              <ArrowUpFromLine />
+            ) : (
+              <ArrowDownToLine />
+            )}
             {local ? "上传" : "下载"}
           </button>
           <button

@@ -12,7 +12,11 @@ export function ThemeToggle() {
         set(val);
       }}
     >
-      {theme === "dark" ? <Sun /> : <Moon />}
+      {theme === "dark" ? (
+        <Sun className="theme-icon" />
+      ) : (
+        <Moon className="theme-icon" />
+      )}
     </button>
   );
 }

@@ -77,7 +77,7 @@ export function App() {
             aria-expanded={activity}
             onClick={() => toggle(!activity)}
           >
-            <ArrowDownUp />
+            <ArrowDownUp className={count > 0 ? "pulse-transfer" : ""} />
             <span>传输</span>
             {count > 0 && <b>{count}</b>}
           </button>
