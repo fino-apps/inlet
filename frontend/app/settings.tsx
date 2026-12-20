@@ -167,85 +167,81 @@ export function Setup({ data }: { data: Workspace }) {
   );
 }
 
-export function Settings({
-  data,
-  close,
-}: {
-  data: Workspace;
-  close: () => void;
-}) {
+export function Settings({ data }: { data: Workspace; close: () => void }) {
   const [edit, setEdit] = useState<Source | "root" | "new" | null>(null);
   const [remove, setRemove] = useState<Source>();
   const done = () => {
     setEdit(null);
     setRemove(undefined);
   };
+  if (remove) {
+    return (
+      <Action
+        danger
+        text="确认移除"
+        submit={async () => {
+          await api("removeSource", { id: remove.id });
+          await refresh("workspace");
+          done();
+        }}
+      >
+        <p>移除「{remove.name}」？此操作会保留源文件。</p>
+        <button type="button" className="outline" onClick={done}>
+          取消
+        </button>
+      </Action>
+    );
+  }
+  if (edit) {
+    return (
+      <div className="panel-subview">
+        <button type="button" className="link" onClick={done}>
+          ‹ 返回数据源
+        </button>
+        {edit === "root" ? (
+          <RootForm data={data} done={done} />
+        ) : (
+          <Connection
+            source={edit === "new" ? undefined : edit}
+            done={done}
+          />
+        )}
+      </div>
+    );
+  }
   return (
-    <Dialog title="数据源设置" close={close} drawer>
-      {remove ? (
-        <Action
-          danger
-          text="确认移除"
-          submit={async () => {
-            await api("removeSource", { id: remove.id });
-            await refresh("workspace");
-            done();
-          }}
-        >
-          <p>移除「{remove.name}」？此操作会保留源文件。</p>
-          <button type="button" onClick={done}>
-            取消
-          </button>
-        </Action>
-      ) : edit ? (
-        <>
-          <button className="link" onClick={done}>
-            ‹ 返回数据源
-          </button>
-          {edit === "root" ? (
-            <RootForm data={data} done={done} />
-          ) : (
-            <Connection
-              source={edit === "new" ? undefined : edit}
-              done={done}
-            />
+    <div className="panel-sections">
+      {[true, false].map((local) => (
+        <section key={String(local)}>
+          <div className="line">
+            <h3>{local ? "NAS 共享目录" : "WebDAV 连接"}</h3>
+            <button
+              className="outline head-action"
+              onClick={() => setEdit(local ? "root" : "new")}
+            >
+              <Plus />
+              添加
+            </button>
+          </div>
+          {data.sources
+            .filter((s) => !!s.path === local)
+            .map((s) => (
+              <SourceRow
+                key={s.id}
+                source={s}
+                edit={() => setEdit(s)}
+                remove={() => setRemove(s)}
+              />
+            ))}
+          {local && (
+            <details open={data.sources.some((s) => s.access === "denied")}>
+              <summary>目录权限帮助</summary>
+              <small>{permission}</small>
+            </details>
           )}
-        </>
-      ) : (
-        <>
-          {[true, false].map((local) => (
-            <section key={String(local)}>
-              <div className="line">
-                <h3>{local ? "NAS 共享目录" : "WebDAV 连接"}</h3>
-                <button
-                  className="outline"
-                  onClick={() => setEdit(local ? "root" : "new")}
-                >
-                  <Plus />
-                  添加
-                </button>
-              </div>
-              {data.sources
-                .filter((s) => !!s.path === local)
-                .map((s) => (
-                  <SourceRow
-                    key={s.id}
-                    source={s}
-                    edit={() => setEdit(s)}
-                    remove={() => setRemove(s)}
-                  />
-                ))}
-              {local && (
-                <details open={data.sources.some((s) => s.access === "denied")}>
-                  <summary>目录权限帮助</summary>
-                  <small>{permission}</small>
-                </details>
-              )}
-            </section>
-          ))}
-        </>
-      )}
-    </Dialog>
+        </section>
+      ))}
+    </div>
   );
 }
 
@@ -261,16 +257,42 @@ function SourceRow({
   const test = useMutation({
     mutationFn: () => api("listFiles", { location: root(source.id) }),
   });
+  const accessLabel =
+    source.access === "read-write"
+      ? "可读写"
+      : source.access === "read-only"
+        ? "只读"
+        : source.access === "denied"
+          ? "无权访问"
+          : "";
+  const accessClass =
+    source.access === "read-write"
+      ? "done"
+      : source.access === "denied"
+        ? "failed"
+        : "";
+  const baseName = source.path
+    ? source.path.split("/").filter(Boolean).at(-1) || source.name
+    : source.name;
   return (
-    <div className="item">
+    <div className="item source-item">
       {source.path ? (
         <HardDrive className="nas" />
       ) : (
         <Cloud className="cloud" />
       )}
-      <div>
-        <strong title={sourceLabel(source)}>{shortSourceLabel(source)}</strong>
-        <small>{source.path || source.url}</small>
+      <div className="source-meta">
+        <div className="source-top">
+          <strong className="truncate" title={sourceLabel(source)}>
+            {baseName}
+          </strong>
+          {accessLabel && (
+            <span className={"status-badge " + accessClass}>{accessLabel}</span>
+          )}
+        </div>
+        <small className="truncate" title={source.path || source.url}>
+          {source.path || source.url}
+        </small>
         {test.isPending && <small role="status">正在读取根目录…</small>}
         {test.isSuccess && (
           <small role="status" className="done">

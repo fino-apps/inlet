@@ -8,6 +8,7 @@ import {
   LoaderCircle,
   RotateCcw,
   Trash2,
+  X,
 } from "lucide-react";
 import { active, api, label, refresh, size, useJobs, type Job } from "./data";
 import { Action, Dialog, askMessage, State } from "./controls";
@@ -28,9 +29,44 @@ export const status: Record<string, string> = {
 };
 export const time = (j: Job) =>
   new Date(Number(j.updated)).toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+const fullTime = (j: Job) =>
+  new Date(Number(j.updated)).toLocaleString("zh-CN", {
     dateStyle: "short",
     timeStyle: "short",
   });
+function shortLabel(loc: Job["source"], name?: string) {
+  const base = name?.includes("/")
+    ? name.split("/").filter(Boolean).at(-1) || name
+    : name || "已移除";
+  if (loc.path === "." || !loc.path) return base;
+  const leaf = loc.path.split("/").filter(Boolean).at(-1) || loc.path;
+  return base + " / " + leaf;
+}
+function summaryCounts(j: Job) {
+  const parts: string[] = [];
+  if (j.copied) parts.push(j.copied + " 项已传");
+  if (j.skipped) parts.push(j.skipped + " 项跳过");
+  if (j.conflicts) parts.push(j.conflicts + " 项冲突");
+  if (j.failed) parts.push(j.failed + " 项失败");
+  return parts.length ? parts.join(" · ") : "0 项";
+}
+function fullCounts(j: Job) {
+  return (
+    (j.copied || 0) +
+    " 项已传 · " +
+    (j.skipped || 0) +
+    " 项跳过 · " +
+    (j.conflicts || 0) +
+    " 项冲突 · " +
+    (j.failed || 0) +
+    " 项失败"
+  );
+}
 type Notify = { notify: (msg: string) => void };
 
 export function StatusIcon({ status: state }: { status: string }) {
@@ -78,101 +114,127 @@ function HistoryList({ jobs, notify }: { jobs: Job[] } & Notify) {
   if (!jobs.length) return <State text="暂无传输记录" />;
   return (
     <>
-      {jobs.map((j) => (
-        <article key={j.id}>
-          <div className="line">
-            <strong className={"status-label " + j.status}>
-              <StatusIcon status={j.status} />
-              {status[j.status]}
-            </strong>
-            <small>
-              {j.source.path === "."
-                ? j.sourceName
-                : j.source.path.split("/").at(-1)}{" "}
-              · {time(j)}
-            </small>
-            {active(j) ? (
-              <button
-                disabled={!!pending}
-                onClick={() => act(j.id, "cancelTransfer")}
-              >
-                {isActing(j.id, "cancelTransfer") && (
-                  <LoaderCircle className="spin" />
-                )}
-                取消
-              </button>
-            ) : (
-              <>
-                {j.status !== "done" && (
+      {jobs.map((j) => {
+        const fullRoute =
+          label(j.source, j.sourceName) + " → " + label(j.target, j.targetName);
+        const shortRoute =
+          shortLabel(j.source, j.sourceName) +
+          " → " +
+          shortLabel(j.target, j.targetName);
+        return (
+          <article className="panel-item history-item" key={j.id}>
+            <div className="history-top">
+              <span className={"status-badge " + j.status}>
+                <StatusIcon status={j.status} />
+                {status[j.status]}
+              </span>
+              <span className="count-chip" title={fullCounts(j)}>
+                {j.retryOf && <span title={j.retryOf}>重试 · </span>}
+                {summaryCounts(j)}
+              </span>
+              <small className="history-time" title={fullTime(j)}>
+                {time(j)}
+              </small>
+              <span className="row-actions history-actions">
+                {active(j) ? (
                   <button
                     disabled={!!pending}
-                    onClick={() => act(j.id, "retryTransfer")}
+                    onClick={() => act(j.id, "cancelTransfer")}
                   >
-                    <RotateCcw
-                      className={isActing(j.id, "retryTransfer") ? "spin" : ""}
-                    />
-                    重试
+                    {isActing(j.id, "cancelTransfer") && (
+                      <LoaderCircle className="spin" />
+                    )}
+                    取消
                   </button>
-                )}
-                <button
-                  title="清理记录"
-                  disabled={!!pending}
-                  onClick={() => act(j.id, "clearTransfer")}
-                >
-                  {isActing(j.id, "clearTransfer") ? (
-                    <LoaderCircle className="spin" />
-                  ) : (
-                    <Trash2 />
-                  )}
-                </button>
-              </>
-            )}
-          </div>
-          <div>
-            {label(j.source, j.sourceName)} → {label(j.target, j.targetName)}
-          </div>
-          {j.status === "running" && (
-            <>
-              <small>
-                {phases[j.phase || "scan"]} · {j.current || "根目录"}{" "}
-                {Number(j.fileSize) > 0 && (
+                ) : (
                   <>
-                    {size(Number(j.fileBytes || 0))} /{" "}
-                    {size(Number(j.fileSize))}
+                    {j.status !== "done" && (
+                      <button
+                        title="重试"
+                        aria-label="重试"
+                        disabled={!!pending}
+                        onClick={() => act(j.id, "retryTransfer")}
+                      >
+                        <RotateCcw
+                          className={
+                            isActing(j.id, "retryTransfer") ? "spin" : ""
+                          }
+                        />
+                      </button>
+                    )}
+                    <button
+                      title="清理记录"
+                      aria-label="清理记录"
+                      disabled={!!pending}
+                      onClick={() => act(j.id, "clearTransfer")}
+                    >
+                      {isActing(j.id, "clearTransfer") ? (
+                        <LoaderCircle className="spin" />
+                      ) : (
+                        <Trash2 />
+                      )}
+                    </button>
                   </>
                 )}
-              </small>
-              <progress
-                aria-label="当前文件传输进度"
-                max={Number(j.fileSize) || 1}
-                value={
-                  Number(j.fileSize) ? Number(j.fileBytes || 0) : undefined
-                }
-              />
-            </>
-          )}
-          <small>
-            {j.retryOf && <span title={j.retryOf}>重试 · </span>}复制{" "}
-            {j.copied || 0}　跳过 {j.skipped || 0}　冲突 {j.conflicts || 0}
-            {"　"}失败 {j.failed || 0}
-          </small>
-          {!!j.details?.length && (
-            <details>
-              <summary>查看详情</summary>
-              {j.details.map((d, i) => (
-                <p key={i}>{d}</p>
-              ))}
-            </details>
-          )}
-        </article>
-      ))}
+              </span>
+            </div>
+            <div className="truncate history-route" title={fullRoute}>
+              {shortRoute}
+            </div>
+            {j.status === "running" && (
+              <>
+                <small className="truncate" title={j.current || "根目录"}>
+                  {phases[j.phase || "scan"]} · {j.current || "根目录"}
+                  {Number(j.fileSize) > 0 && (
+                    <>
+                      {" "}
+                      · {size(Number(j.fileBytes || 0))} /{" "}
+                      {size(Number(j.fileSize))}
+                    </>
+                  )}
+                </small>
+                <progress
+                  aria-label="当前文件传输进度"
+                  max={Number(j.fileSize) || 1}
+                  value={
+                    Number(j.fileSize) ? Number(j.fileBytes || 0) : undefined
+                  }
+                />
+              </>
+            )}
+            {!!j.details?.length && (
+              <details>
+                <summary>查看详情（{j.details.length}）</summary>
+                {j.details.map((d, i) => (
+                  <p key={i}>{d}</p>
+                ))}
+              </details>
+            )}
+          </article>
+        );
+      })}
     </>
   );
 }
 
-export function History({ taskId = "", notify }: { taskId?: string } & Notify) {
+export function History({
+  taskId = "",
+  taskName = "",
+  onClearTask,
+  clearOpen = false,
+  onCloseClear,
+  notify,
+}: {
+  taskId?: string;
+  taskName?: string;
+  onClearTask?: () => void;
+  clearOpen?: boolean;
+  onCloseClear?: () => void;
+} & Notify) {
   const [pages, setPages] = useState([""]);
-  const [clear, setClear] = useState(false);
+  useEffect(() => {
+    setPages([""]);
+  }, [taskId]);
   const { data, error, refetch } = useJobs(pages.at(-1), taskId);
   const items = data?.transfers ?? [];
   useEffect(() => {
@@ -186,39 +248,43 @@ export function History({ taskId = "", notify }: { taskId?: string } & Notify) {
   const jobs = current
     ? [current, ...items.filter((j) => j.id !== current.id)]
     : items;
-  const hasFinished = jobs.some((j) => !active(j));
-  const showBar =
-    pages.length > 1 ||
-    !!next ||
-    (!taskId && (hasFinished || pages.length > 1));
+  const showBar = pages.length > 1 || !!next;
   return (
     <>
+      {taskId && onClearTask && (
+        <div className="filter-chip">
+          <span>任务：{taskName || taskId}</span>
+          <button
+            type="button"
+            title="查看全部记录"
+            aria-label="清除任务筛选"
+            onClick={onClearTask}
+          >
+            <X />
+          </button>
+        </div>
+      )}
       {showBar && (
         <div className="line">
-          <span>
-            {pages.length > 1 || !!next ? `第 ${pages.length} 页` : ""}
-          </span>
+          <span>第 {pages.length} 页</span>
           {pages.length > 1 && (
             <button onClick={() => setPages(pages.slice(0, -1))}>上一页</button>
           )}
           {next && (
             <button onClick={() => setPages([...pages, next])}>下一页</button>
           )}
-          {!taskId && hasFinished && (
-            <button onClick={() => setClear(true)}>清理已结束记录</button>
-          )}
         </div>
       )}
       <HistoryList jobs={jobs} notify={notify} />
-      {clear && (
-        <Dialog title="清理传输历史" close={() => setClear(false)}>
+      {clearOpen && onCloseClear && (
+        <Dialog title="清理传输历史" close={onCloseClear}>
           <Action
             danger
             text="确认清理"
             submit={async () => {
               await api("clearTransfer", { finished: true });
               setPages([""]);
-              setClear(false);
+              onCloseClear();
               await refresh("jobs");
             }}
           >

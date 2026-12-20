@@ -1,6 +1,13 @@
 import { Picker } from "./directory-picker";
 import { useState } from "react";
-import { LoaderCircle, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import {
+  History as HistoryIcon,
+  LoaderCircle,
+  Pencil,
+  Play,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import {
   api,
   active,
@@ -14,9 +21,9 @@ import {
   type Job,
   type Workspace,
 } from "./data";
-import { Dialog, Action, State, askMessage } from "./controls";
+import { Action, State, askMessage } from "./controls";
 
-import { History, status, StatusIcon, time } from "./history";
+import { status, StatusIcon, time } from "./history";
 type Notify = { notify: (msg: string, action?: "activity") => void };
 function Editor({
   sources,
@@ -43,9 +50,12 @@ function Editor({
     sources.find((s) => s.id === (upload ? cloud : nas).sourceId),
   );
   return (
-    <Dialog drawer title={task ? "编辑同步任务" : "新建同步任务"} close={close}>
+    <div className="panel-subview">
+      <button type="button" className="link" onClick={close}>
+        ‹ 返回同步任务
+      </button>
       <Action
-        text="保存任务"
+        text={task ? "保存任务" : "创建任务"}
         disabled={!!issue}
         submit={async (form) => {
           await api("saveTask", {
@@ -69,15 +79,15 @@ function Editor({
           />
         </label>
         <div className="tabs">
-          <button type="button" aria-pressed={upload} onClick={() => set(true)}>
-            NAS → 云盘
-          </button>
           <button
             type="button"
             aria-pressed={!upload}
             onClick={() => set(false)}
           >
             云盘 → NAS
+          </button>
+          <button type="button" aria-pressed={upload} onClick={() => set(true)}>
+            NAS → 云盘
           </button>
         </div>
         {[upload, !upload].map((local, i) => {
@@ -112,7 +122,7 @@ function Editor({
           仅复制新增文件，保留目标内容。内容相同则跳过，同名但内容不同则报告冲突。
         </small>
       </Action>
-    </Dialog>
+    </div>
   );
 }
 
@@ -120,36 +130,86 @@ export function Tasks({
   data,
   jobs,
   notify,
-}: { data: Workspace; jobs: Job[] } & Notify) {
+  createOpen = false,
+  onCloseCreate,
+  onViewHistory,
+}: {
+  data: Workspace;
+  jobs: Job[];
+  createOpen?: boolean;
+  onCloseCreate?: () => void;
+  onViewHistory: (taskId: string, taskName: string) => void;
+} & Notify) {
   const [editor, edit] = useState<Task | "new">(),
     [remove, setRemove] = useState<Task>(),
     [pending, set] = useState("");
-  const source = (p: Place) => data.sources.find((s) => s.id === p.sourceId);
+  const activeEditor = editor || (createOpen ? "new" : undefined);
+  const closeEditor = () => {
+    edit(undefined);
+    onCloseCreate?.();
+  };
+  if (remove) {
+    return (
+      <Action
+        text="确认删除"
+        danger
+        submit={async () => {
+          await api("deleteTask", { id: remove.id });
+          await refresh("workspace");
+          notify("已删除同步任务");
+          setRemove(undefined);
+        }}
+      >
+        <p>删除「{remove.name}」？两端文件都将保留。</p>
+        <button
+          type="button"
+          className="outline"
+          onClick={() => setRemove(undefined)}
+        >
+          取消
+        </button>
+      </Action>
+    );
+  }
+  if (activeEditor) {
+    return (
+      <Editor
+        sources={data.sources}
+        task={activeEditor === "new" ? undefined : activeEditor}
+        close={closeEditor}
+        notify={notify}
+      />
+    );
+  }
+  if (!data.tasks.length) {
+    return <State text="暂无同步任务。点击右上角「新建任务」开始配置。" />;
+  }
   return (
-    <main className="tasks">
-      <section>
-        <div className="line">
-          <h1>同步任务</h1>
-          <button className="primary" onClick={() => edit("new")}>
-            <Plus />
-            新建任务
-          </button>
-        </div>
-        {!data.tasks.length && (
-          <State text="暂无任务。新建任务后，可随时手动同步两个目录。" />
-        )}
-        {data.tasks.map((t) => {
-          const runs = jobs
-              .filter((j) => j.taskId === t.id)
-              .sort((a, b) => Number(b.updated) - Number(a.updated)),
-            last = runs[0],
-            busy = runs.some(active) || pending === t.id;
-          return (
-            <article key={t.id}>
-              <div className="line">
-                <h3>{t.name}</h3>
+    <div>
+      {data.tasks.map((t) => {
+        const runs = jobs
+            .filter((j) => j.taskId === t.id)
+            .sort((a, b) => Number(b.updated) - Number(a.updated)),
+          last = runs[0],
+          busy = runs.some(active) || pending === t.id;
+        const fullRoute =
+          destinationLabel(t.source, data.sources) +
+          " → " +
+          destinationLabel(t.target, data.sources);
+        return (
+          <article className="panel-item history-item" key={t.id}>
+            <div className="history-top">
+              <strong className="truncate task-name" title={t.name}>
+                {t.name}
+              </strong>
+              <span className={"status-badge " + (last?.status || "")}>
+                {last && <StatusIcon status={last.status} />}
+                {last ? status[last.status] : "未运行"}
+              </span>
+              <span className="task-actions">
                 <button
-                  className="outline"
+                  title={busy ? "同步中" : "立即同步"}
+                  aria-label={busy ? "同步中" : "立即同步 " + t.name}
                   disabled={busy}
                   onClick={async () => {
                     set(t.id);
@@ -165,78 +225,41 @@ export function Tasks({
                   }}
                 >
                   {busy ? <LoaderCircle className="spin" /> : <Play />}
-                  {busy ? "同步中" : "立即同步"}
                 </button>
-                <button
-                  title="编辑任务"
-                  disabled={busy}
-                  onClick={() => edit(t)}
-                >
-                  <Pencil />
-                </button>
-                <button
-                  disabled={busy}
-                  title="删除任务"
-                  onClick={() => setRemove(t)}
-                >
-                  <Trash2 />
-                </button>
-              </div>
-              <p>
-                {source(t.source)?.path ? "NAS → 云盘" : "云盘 → NAS"}
-                {" · "}
-                {destinationLabel(t.source, data.sources)} →{" "}
-                {destinationLabel(t.target, data.sources)}
-              </p>
-              <small className={"status-label " + (last?.status || "")}>
-                {last && <StatusIcon status={last.status} />}
-                {last ? status[last.status] + " · " + time(last) : "尚未运行"}
-              </small>
-              {last && !busy && (
-                <small>
-                  复制 {last.copied || 0} · 跳过 {last.skipped || 0} · 冲突{" "}
-                  {last.conflicts || 0} · 失败 {last.failed || 0}
-                </small>
-              )}
-              <TaskHistory id={t.id} notify={notify} />
-            </article>
-          );
-        })}
-        {editor && (
-          <Editor
-            sources={data.sources}
-            task={editor === "new" ? undefined : editor}
-            close={() => edit(undefined)}
-            notify={notify}
-          />
-        )}
-        {remove && (
-          <Dialog title="删除同步任务" close={() => setRemove(undefined)}>
-            <Action
-              text="删除任务"
-              danger
-              submit={async () => {
-                await api("deleteTask", { id: remove.id });
-                await refresh("workspace");
-                notify("已删除同步任务");
-                setRemove(undefined);
-              }}
-            >
-              <p>删除「{remove.name}」？两端文件都将保留。</p>
-            </Action>
-          </Dialog>
-        )}
-      </section>
-    </main>
-  );
-}
-
-function TaskHistory({ id, notify }: { id: string } & Notify) {
-  const [expanded, set] = useState(false);
-  return (
-    <details onToggle={(e) => set(e.currentTarget.open)}>
-      <summary>运行记录</summary>
-      {expanded && <History taskId={id} notify={notify} />}
-    </details>
+                <span className="row-actions">
+                  <button
+                    title="查看运行记录"
+                    aria-label={"查看 " + t.name + " 运行记录"}
+                    onClick={() => onViewHistory(t.id, t.name)}
+                  >
+                    <HistoryIcon />
+                  </button>
+                  <button
+                    title="编辑任务"
+                    disabled={busy}
+                    onClick={() => edit(t)}
+                  >
+                    <Pencil />
+                  </button>
+                  <button
+                    disabled={busy}
+                    title="删除任务"
+                    onClick={() => setRemove(t)}
+                  >
+                    <Trash2 />
+                  </button>
+                </span>
+              </span>
+            </div>
+            <div className="truncate history-route" title={fullRoute}>
+              {fullRoute}
+            </div>
+            {last && (
+              <small className="task-time">最近运行 {time(last)}</small>
+            )}
+          </article>
+        );
+      })}
+    </div>
   );
 }
