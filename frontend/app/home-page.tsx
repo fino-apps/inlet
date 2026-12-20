@@ -50,8 +50,21 @@ import { FileDialog } from "./file-dialog";
 import { askMessage, Crumbs, State } from "./controls";
 
 const collator = new Intl.Collator("zh", { numeric: true });
-const columns = { name: "名称", size: "大小", modified: "修改时间" };
+const columns = {
+  name: "名称",
+  size: "大小",
+  type: "文件类型",
+  modified: "修改时间",
+};
 type Column = keyof typeof columns;
+function fileType(f: Entry) {
+  if (f.directory) return "文件夹";
+  const dot = f.name.lastIndexOf(".");
+  if (dot > 0 && dot < f.name.length - 1) {
+    return f.name.slice(dot + 1).toUpperCase();
+  }
+  return "文件";
+}
 function fileIcon(f: Entry) {
   if (f.directory) return Folder;
   if (/\.(png|jpe?g|gif|webp)$/i.test(f.name)) return FileImage;
@@ -144,7 +157,10 @@ function Pane({
             (desc ? -1 : 1) *
               (sort === "name"
                 ? collator.compare(a.name, b.name)
-                : Number(a[sort] || 0) - Number(b[sort] || 0)),
+                : sort === "type"
+                  ? collator.compare(fileType(a), fileType(b)) ||
+                    collator.compare(a.name, b.name)
+                  : Number(a[sort] || 0) - Number(b[sort] || 0)),
         ),
     [files.data, query, sort, desc],
   );
@@ -352,19 +368,35 @@ function Pane({
             select(e.target.checked ? list.map((f) => f.name) : [])
           }
         />
-        {(Object.keys(columns) as Column[]).map((k) => (
-          <button
-            key={k}
-            onClick={() => {
-              reverse(k === sort && !desc);
-              order(k);
-              anchor.current = -1;
-            }}
-          >
-            {columns[k]}
-            {sort === k && (desc ? <ArrowDown /> : <ArrowUp />)}
-          </button>
-        ))}
+        {(Object.keys(columns) as Column[]).map((k) => {
+          const isSorted = sort === k;
+          const isDesc = isSorted ? desc : k === "size" || k === "modified";
+          return (
+            <button
+              key={k}
+              data-sorted={isSorted}
+              aria-label={columns[k] + "排序"}
+              onClick={() => {
+                if (isSorted) {
+                  reverse(!desc);
+                } else {
+                  order(k);
+                  reverse(k === "size" || k === "modified");
+                }
+                anchor.current = -1;
+              }}
+            >
+              <span>{columns[k]}</span>
+              <svg
+                className={"sort-arrow" + (isDesc ? " desc" : "")}
+                viewBox="0 0 10 6"
+                aria-hidden="true"
+              >
+                <path d="M5 0L10 6H0L5 0Z" fill="currentColor" />
+              </svg>
+            </button>
+          );
+        })}
         <span />
       </div>
       <div
@@ -532,6 +564,7 @@ function Pane({
                     {extension && <i>{extension}</i>}
                   </span>
                   <span>{f.directory ? "—" : size(Number(f.size || 0))}</span>
+                  <span title={fileType(f)}>{fileType(f)}</span>
                   <span>
                     {Number(f.modified) > 0
                       ? new Date(Number(f.modified) * 1000).toLocaleString(

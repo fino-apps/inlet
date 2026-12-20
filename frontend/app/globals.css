@@ -441,7 +441,7 @@ summary {
 .grid {
   display: grid;
   align-items: center;
-  grid-template-columns: 18px minmax(0, 1fr) 74px 96px 29px;
+  grid-template-columns: 18px minmax(0, 1fr) 78px 80px 96px 29px;
   gap: 9px;
   padding: 0 9px;
   font-size: 12px;
@@ -454,7 +454,31 @@ summary {
 }
 .head button {
   padding: 5px 0;
+  gap: 4px;
   justify-content: start;
+  transition: color 0.14s ease;
+}
+.head button:hover:not(:disabled),
+.head button:focus-visible {
+  background: transparent;
+  color: var(--accent);
+}
+.head button .sort-arrow {
+  width: 8px;
+  height: 6px;
+  flex: none;
+  opacity: 0;
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
+}
+.head button .sort-arrow.desc {
+  transform: rotate(180deg);
+}
+.head button[data-sorted="true"] .sort-arrow,
+.head button:hover .sort-arrow,
+.head button:focus-visible .sort-arrow {
+  opacity: 1;
 }
 .rows {
   overflow: auto;
@@ -585,7 +609,7 @@ footer span:last-child {
   text-align: right;
   justify-content: end;
 }
-.grid > :nth-child(4) {
+.grid > :nth-child(5) {
   text-align: right;
   justify-content: end;
 }
@@ -826,13 +850,21 @@ progress {
 .toast button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--paper) 16%, transparent);
 }
+@container (max-width:580px) {
+  .grid {
+    grid-template-columns: 18px minmax(0, 1fr) 78px 96px 29px;
+  }
+  .grid > :nth-child(4) {
+    display: none;
+  }
+}
 @container (max-width:480px) {
   .grid {
     grid-template-columns: 16px minmax(0, 1fr) 64px 30px;
     gap: 6px;
     padding: 0 5px;
   }
-  .grid > :nth-child(4) {
+  .grid > :nth-child(5) {
     display: none;
   }
   .pane .tools {
