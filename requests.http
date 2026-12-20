@@ -1,0 +1,49 @@
+@baseUrl = http://127.0.0.1:31101
+@resources = {{baseUrl}}/inlet/v1/resources
+
+### 创建第一条资源
+# @name createResource
+POST {{resources}}
+Content-Type: application/json
+
+{"key":"first","name":"first resource"}
+
+### 创建第二条资源
+POST {{resources}}
+Content-Type: application/json
+
+{"key":"second","name":"second resource"}
+
+### 查询第一条资源
+GET {{resources}}/{{createResource.response.body.$.resource.id}}
+
+### 列表第一页
+# @name firstPage
+GET {{resources}}?pageSize=1
+
+### 列表下一页
+GET {{resources}}?pageSize=1&pageToken={{firstPage.response.body.$.nextPageToken}}
+
+### 局部更新
+PATCH {{resources}}/{{createResource.response.body.$.resource.id}}?updateMask=name
+Content-Type: application/json
+
+{"name":"updated resource"}
+
+### 缺少 key，预期 400
+POST {{resources}}
+Content-Type: application/json
+
+{"name":"missing key"}
+
+### 删除第一条资源
+DELETE {{resources}}/{{createResource.response.body.$.resource.id}}
+
+### 查询已删除的资源，预期 404
+GET {{resources}}/{{createResource.response.body.$.resource.id}}
+
+### 使用已占用的 key，预期 409
+POST {{resources}}
+Content-Type: application/json
+
+{"key":"first"}

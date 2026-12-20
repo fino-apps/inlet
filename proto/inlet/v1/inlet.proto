@@ -1,0 +1,98 @@
+syntax = "proto3";
+
+package inlet.v1;
+
+import "fino/core/null.proto";
+import "fino/core/time.proto";
+import "fino/options.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/field_mask.proto";
+
+option go_package = "github.com/fino-apps/inlet/go/inlet/v1;inlet";
+
+// 参考 CRUD；替换为业务 RPC 时一并清理 Resource 模型和 API 消息。
+service InletService {
+  rpc GetResource(GetResourceRequest) returns (GetResourceResponse) {
+    option (google.api.http) = {get: "/inlet/v1/resources/{resource_id}"};
+  }
+
+  rpc ListResources(ListResourcesRequest) returns (ListResourcesResponse) {
+    option (google.api.http) = {get: "/inlet/v1/resources"};
+  }
+
+  rpc CreateResource(CreateResourceRequest) returns (CreateResourceResponse) {
+    option (google.api.http) = {post: "/inlet/v1/resources" body: "resource"};
+  }
+
+  rpc UpdateResource(UpdateResourceRequest) returns (UpdateResourceResponse) {
+    option (google.api.http) = {patch: "/inlet/v1/resources/{resource_id}" body: "resource"};
+  }
+
+  // 软删除资源。
+  rpc DeleteResource(DeleteResourceRequest) returns (fino.core.Null) {
+    option (google.api.http) = {delete: "/inlet/v1/resources/{resource_id}"};
+  }
+}
+
+message GetResourceRequest {
+  string resource_id = 1 [(fino.validate) = {required: true max: 36 uuid: true}];
+}
+
+message GetResourceResponse {
+  ResourceView resource = 1;
+}
+
+message ResourceView {
+  string id = 1;
+  string key = 2;
+  string name = 3;
+
+  fino.core.Timestamp create_time = 98;
+  fino.core.Timestamp update_time = 99;
+}
+
+message ListResourcesRequest {
+  int32 page_size = 90 [(fino.validate) = {omitempty: true min: 1 max: 100}];
+  string page_token = 91 [(fino.validate) = {omitempty: true max: 512}];
+}
+
+message ListResourcesResponse {
+  repeated ResourceView resources = 1;
+
+  string next_page_token = 93;
+}
+
+message CreateResourceRequest {
+  ResourceInput resource = 1 [(fino.validate) = {required: true}];
+}
+
+message CreateResourceResponse {
+  ResourceView resource = 1;
+}
+
+message ResourceInput {
+  string key = 1 [(fino.validate) = {required: true max: 128}];
+  string name = 2 [(fino.validate) = {omitempty: true max: 128}];
+}
+
+message UpdateResourceRequest {
+  string resource_id = 1 [(fino.validate) = {required: true max: 36 uuid: true}];
+  ResourcePatchInput resource = 2 [(fino.validate) = {required: true}];
+
+  // HTTP 使用 updateMask=key,name 指定字段，* 表示全部可写字段。
+  google.protobuf.FieldMask update_mask = 80 [(fino.validate) = {required: true}];
+}
+
+message UpdateResourceResponse {
+  ResourceView resource = 1;
+}
+
+message ResourcePatchInput {
+  // update_mask 包含 key 或为 * 时必填。
+  string key = 1 [(fino.validate) = {omitempty: true min: 1 max: 128}];
+  optional string name = 2 [(fino.validate) = {omitempty: true max: 128}];
+}
+
+message DeleteResourceRequest {
+  string resource_id = 1 [(fino.validate) = {required: true max: 36 uuid: true}];
+}
