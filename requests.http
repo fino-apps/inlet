@@ -1,4 +1,4 @@
-@base = http://127.0.0.1:32197/inlet/v1
+@base = http://127.0.0.1:31131/inlet/v1
 
 ### 查看可添加目录、已配置的数据源和同步任务
 # @name workspace

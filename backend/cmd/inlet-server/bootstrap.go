@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fino-apps/inlet/backend/infra/nacos"
+	"github.com/fino-apps/inlet/backend/internal/inlet/api"
 	"github.com/fino-apps/inlet/backend/internal/inlet/api/endpoint"
 	"github.com/fino-apps/inlet/backend/internal/inlet/api/endpoint/middleware"
 	transport "github.com/fino-apps/inlet/backend/internal/inlet/api/http"
@@ -18,25 +19,35 @@ import (
 	"github.com/fino-apps/inlet/backend/internal/inlet/infra/repo/dao"
 	"github.com/fino-apps/inlet/backend/internal/inlet/infra/vault"
 	pb "github.com/fino-apps/inlet/go/inlet/v1"
+	"github.com/fino-io/finokit/config"
 	"github.com/fino-io/finokit/logs"
-	"github.com/fino-io/gokit/metrics"
-	"go.opentelemetry.io/otel"
+	gokitmetrics "github.com/fino-io/gokit/metrics"
+	nserver "github.com/fino-io/gokit/server"
+	"github.com/fino-io/gokit/tracing"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
 	dsmPackageDir = "/var/packages/inlet"
 	dsmWebDir     = "/var/packages/inlet/target/web"
+	dsmListenAddr = "127.0.0.1:8082"
 )
 
-func loadConfig() (string, error) {
+func loadConfig() (nserver.Config, error) {
 	if err := nacos.LoadServiceConfig("inlet-server"); err != nil {
-		return "", err
+		return nserver.Config{}, err
 	}
-	web, err := detectDSMWeb()
-	if err != nil {
-		return "", err
+
+	var cfg nserver.Config
+	if err := config.ScanFrom(&cfg, "inletServer", "server"); err != nil {
+		return nserver.Config{}, err
 	}
-	return web, logs.NewConfig()
+
+	if err := logs.NewConfig(); err != nil {
+		return nserver.Config{}, err
+	}
+
+	return cfg, nil
 }
 
 func detectDSMWeb() (string, error) {
@@ -54,13 +65,14 @@ func detectDSMWeb() (string, error) {
 	return dsmWebDir, nil
 }
 
-// Keep the generated HTTP transport behind DSM auth without a second listener.
-func serve(ctx context.Context, web string) error {
+func serve(ctx context.Context, cfg nserver.Config) error {
+	web, err := detectDSMWeb()
+	if err != nil {
+		return err
+	}
+
 	var localRoot string
-	addr := "127.0.0.1:8082"
 	if web == "" {
-		addr = "127.0.0.1:32197"
-		var err error
 		localRoot, err = filepath.Abs("files")
 		if err != nil {
 			return err
@@ -68,6 +80,24 @@ func serve(ctx context.Context, web string) error {
 		if err := os.MkdirAll(localRoot, 0o755); err != nil {
 			return err
 		}
+	}
+
+	tracer, shutdownTrace, err := tracing.New("inlet-server")
+	if err != nil {
+		logs.Warnw("failed to initialize tracing", "error", err)
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), nserver.DefaultShutdownTimeout)
+		defer cancel()
+		if err := shutdownTrace(shutdownCtx); err != nil {
+			logs.Warnw("failed to shut down tracing", "error", err)
+		}
+	}()
+
+	instrumentation, err := gokitmetrics.New("inlet")
+	if err != nil {
+		logs.Warnw("failed to initialize metrics", "error", err)
+		instrumentation = gokitmetrics.Disabled()
 	}
 
 	deps, err := newInfra()
@@ -80,7 +110,10 @@ func serve(ctx context.Context, web string) error {
 		}
 	}()
 
-	api, workspace, err := buildServer(ctx, deps, localRoot)
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	server, workspace, err := buildServer(runCtx, deps, localRoot)
 	if err != nil {
 		return err
 	}
@@ -90,29 +123,47 @@ func serve(ctx context.Context, web string) error {
 		}
 	}()
 
-	tracer := otel.Tracer("inlet")
-	endpoints := middleware.WrapEndpoints(endpoint.NewEndpoints(api), middleware.DefaultOptions(tracer))
-	handler := transport.NewHandler(endpoints, tracer, metrics.Disabled().HTTPMiddleware)
+	go func() {
+		select {
+		case err := <-workspace.Failure():
+			cancel(err)
+		case <-runCtx.Done():
+		}
+	}()
+
 	if web != "" {
-		handler = workbench(authorize, handler, http.FileServer(http.Dir(web)))
+		err = serveDSM(runCtx, server, tracer, instrumentation, web)
+	} else {
+		err = api.RunContext(runCtx, cfg, server, tracer, instrumentation)
 	}
+	if cause := context.Cause(runCtx); cause != nil && !errors.Is(cause, context.Canceled) {
+		return errors.Join(err, cause)
+	}
+	return err
+}
+
+// Keep the generated HTTP transport behind DSM auth and static file serving on one listener.
+func serveDSM(ctx context.Context, service pb.InletServiceServer, tracer trace.Tracer, instrumentation *gokitmetrics.Instrumentation, web string) error {
+	endpoints := middleware.WrapEndpoints(endpoint.NewEndpoints(service), middleware.DefaultOptions(tracer))
+	apiHandler := transport.NewHandler(endpoints, tracer, instrumentation.HTTPMiddleware)
+	handler := workbench(authorize, apiHandler, http.FileServer(http.Dir(web)))
 
 	server := &http.Server{
-		Addr:              addr,
+		Addr:              dsmListenAddr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
 	done := make(chan error, 1)
-	go func() { done <- server.ListenAndServe() }()
+	go func() {
+		done <- server.ListenAndServe()
+	}()
+
 	select {
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), nserver.DefaultShutdownTimeout)
 		defer cancel()
 		return server.Shutdown(shutdown)
-	case err := <-workspace.Failure():
-		server.Close()
-		return err
 	case err := <-done:
 		return err
 	}

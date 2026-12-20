@@ -20,7 +20,7 @@ cp -R "$source_dir/conf" "$source_dir/scripts" "$stage/spk/"
 (cd frontend && VITE_DSM_WINDOW=on npm run build -- --outDir "$stage/payload/web" &&
     node brand/icons.mjs "$stage/payload/ui")
 mkdir -p "$stage/payload/configs"
-cp backend/configs/transport.yaml "$stage/payload/configs/"
+cp backend/configs/*.yaml "$stage/payload/configs/"
 printf 'logs:\n  level: info\n  encode: console\n' > "$stage/payload/configs/logs.yaml"
 cp "$stage/payload/ui/icon_64.png" "$stage/spk/PACKAGE_ICON.PNG"
 cp "$stage/payload/ui/icon_256.png" "$stage/spk/PACKAGE_ICON_256.PNG"

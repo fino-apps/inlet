@@ -45,4 +45,4 @@ fi
 go run ./cmd/inlet-server
 ```
 
-已有 `.env` 时请确认其中持久保存了 `INLET_WEBDAV_CREDENTIAL_KEY`，值为 32 字节随机数的 Base64 编码。另开终端在 `frontend/` 运行 `npm run dev`。Vite 将 API 请求代理到本机 32197 端口。示例见 [requests.http](requests.http)。
+已有 `.env` 时请确认其中持久保存了 `INLET_WEBDAV_CREDENTIAL_KEY`，值为 32 字节随机数的 Base64 编码，并按 `backend/.env` 中的 `INLET_SERVER_HTTP_PORT`（默认参考 `backend/.env.example`）启动 HTTP/gRPC/Debug 端口。另开终端在 `frontend/` 运行 `npm run dev`。Vite 将 API 请求代理到本机 31131 端口。示例见 [requests.http](requests.http)。

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -13,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/fino-io/finokit/logs"
 )
 
 const dsmAuthenticate = "/usr/syno/synoman/webman/modules/authenticate.cgi"
@@ -100,7 +101,7 @@ func authorize(r *http.Request, origin *url.URL) int {
 	}
 	output, err := command.Output()
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
-		log.Printf("DSM authenticator unavailable: %v", err)
+		logs.Errorw("DSM authenticator unavailable", "error", err)
 		return http.StatusServiceUnavailable
 	}
 	name := strings.TrimSpace(string(output))

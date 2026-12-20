@@ -6,6 +6,6 @@ export default defineConfig({
   publicDir: "brand/public",
   plugins: [react()],
   resolve: { alias: { "@": fileURLToPath(new URL(".", import.meta.url)) } },
-  server: { proxy: { "/inlet/v1": "http://127.0.0.1:32197" } },
+  server: { proxy: { "/inlet/v1": "http://127.0.0.1:31131" } },
   build: { outDir: "../.fino/frontend", emptyOutDir: true },
 });
