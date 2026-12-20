@@ -3,6 +3,7 @@ package webdav
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -145,5 +146,91 @@ func TestDownloadStall(t *testing.T) {
 	_, err = c.Download(ctx, Entry{ID: "file"}, io.Discard)
 	if !errors.Is(err, errStalled) {
 		t.Fatal(err)
+	}
+}
+
+func TestDownloadVerifiesDAVVersionOnETagMismatch(t *testing.T) {
+	const (
+		contents = "text"
+		listTag  = `"dav-v1"`
+		date     = "Sun, 20 Dec 2026 14:08:00 GMT"
+	)
+	modified, err := http.ParseTime(date)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name    string
+		getTag  string
+		statTag string
+		wantErr error
+	}{
+		{
+			name:   "matching tags",
+			getTag: listTag,
+		},
+		{
+			name:    "proxy serves a different tag",
+			getTag:  `"storage-v1"`,
+			statTag: listTag,
+		},
+		{
+			name:    "DAV version changed",
+			getTag:  `"storage-v2"`,
+			statTag: `"dav-v2"`,
+			wantErr: ErrFileChanged,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const name = "漫画/迷宫饭/1.txt"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/dav/"+name {
+					t.Errorf("unexpected path %q", r.URL.Path)
+				}
+				switch r.Method {
+				case http.MethodGet:
+					w.Header().Set("ETag", tt.getTag)
+					io.WriteString(w, contents)
+				case "PROPFIND":
+					if tt.statTag == "" || r.Header.Get("Depth") != "0" || r.Header.Get("Cache-Control") != "no-cache" {
+						t.Errorf("unexpected metadata request with Depth %q and Cache-Control %q", r.Header.Get("Depth"), r.Header.Get("Cache-Control"))
+					}
+					w.WriteHeader(http.StatusMultiStatus)
+					fmt.Fprintf(w, `<D:multistatus xmlns:D="DAV:"><D:response><D:propstat><D:prop>
+<D:getetag>%s</D:getetag><D:getcontentlength>%d</D:getcontentlength><D:getlastmodified>%s</D:getlastmodified>
+</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>`, tt.statTag, len(contents), date)
+				default:
+					t.Errorf("unexpected method %s", r.Method)
+				}
+			}))
+			defer server.Close()
+
+			client, err := NewClient(Credentials{URL: server.URL + "/dav/"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := Entry{
+				ID:           name,
+				Size:         int64(len(contents)),
+				ModifiedTime: modified,
+				ETag:         listTag,
+			}
+
+			var body strings.Builder
+			result, err := client.Download(t.Context(), entry, &body)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Download error = %v, want %v", err, tt.wantErr)
+			}
+			if err != nil {
+				if body.Len() != 0 {
+					t.Fatalf("Download wrote %d bytes after detecting a version change", body.Len())
+				}
+				return
+			}
+			if body.String() != contents || result.Bytes != int64(len(contents)) || result.ETag != tt.getTag {
+				t.Fatalf("Download returned %+v with body %q", result, body.String())
+			}
+		})
 	}
 }

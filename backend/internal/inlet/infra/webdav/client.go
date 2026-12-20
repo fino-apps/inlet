@@ -26,6 +26,7 @@ var (
 	ErrCredentials   = errors.New("WebDAV 拒绝访问，请检查用户名、密码和目录权限")
 	ErrRedirect      = errors.New("WebDAV 返回重定向，请检查完整地址及 AList / OpenList 的「本地代理」策略")
 	ErrUploadTimeout = errors.New("webdav upload response timed out")
+	ErrFileChanged   = errors.New("云盘文件已更新，请重试")
 )
 
 type Credentials struct {
@@ -101,14 +102,7 @@ func (c *Client) List(ctx context.Context, folder string) ([]Entry, error) {
 		folder = "/"
 	}
 
-	client := gowebdav.NewAuthClient(c.base.Scheme+"://"+c.base.Host+c.base.Path, gowebdav.NewEmptyAuth())
-	client.SetTimeout(20 * time.Second)
-	client.SetInterceptor(func(_ string, req *http.Request) {
-		*req = *req.WithContext(ctx)
-		req.SetBasicAuth(c.credentials.Username, c.credentials.Password)
-		req.Header.Set(gowebdav.XInhibitRedirect, "1")
-	})
-	files, err := client.ReadDir(folder)
+	files, err := c.davClient(ctx).ReadDir(folder)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
@@ -143,6 +137,20 @@ func (c *Client) List(ctx context.Context, folder string) ([]Entry, error) {
 		})
 	}
 	return entries, nil
+}
+
+func (c *Client) davClient(ctx context.Context) *gowebdav.Client {
+	client := gowebdav.NewAuthClient(c.base.Scheme+"://"+c.base.Host+c.base.Path, gowebdav.NewEmptyAuth())
+	client.SetTimeout(20 * time.Second)
+	client.SetInterceptor(func(_ string, req *http.Request) {
+		*req = *req.WithContext(ctx)
+		req.SetBasicAuth(c.credentials.Username, c.credentials.Password)
+		req.Header.Set(gowebdav.XInhibitRedirect, "1")
+		if req.Header.Get("Depth") == "0" {
+			req.Header.Set("Cache-Control", "no-cache")
+		}
+	})
+	return client
 }
 
 func (c *Client) Mkdir(ctx context.Context, parent, name string) (string, error) {
@@ -226,33 +234,69 @@ func watch(ctx context.Context, idle time.Duration) (context.Context, heartbeat,
 	}, func() { timer.Stop(); cancel(nil) }
 }
 
-func (c *Client) Download(ctx context.Context, entry Entry, file io.Writer) (int64, error) {
+type DownloadResult struct {
+	Bytes int64
+	ETag  string
+}
+
+func (c *Client) Download(ctx context.Context, entry Entry, file io.Writer) (DownloadResult, error) {
 	ctx, touch, stop := watch(ctx, c.idle)
 	defer stop()
+
 	res, err := c.request(ctx, http.MethodGet, entry.ID, nil, 0)
 	if err != nil {
-		return 0, err
+		return DownloadResult{}, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return 0, statusError("download file", res.StatusCode)
+		return DownloadResult{}, statusError("download file", res.StatusCode)
 	}
 
-	if tag := res.Header.Get("ETag"); tag != "" && entry.ETag != "" && tag != entry.ETag {
-		return 0, errors.New("云盘文件已更新，请重试")
+	tag := res.Header.Get("ETag")
+	if tag != "" && entry.ETag != "" && tag != entry.ETag {
+		// A gateway may forward the storage provider's GET tag while generating its own DAV tag.
+		if err := c.verifyDAVVersion(ctx, entry); err != nil {
+			return DownloadResult{}, err
+		}
 	}
+
 	n, err := io.Copy(io.MultiWriter(file, &touch), res.Body)
 	if ctx.Err() != nil {
-		return 0, context.Cause(ctx)
+		return DownloadResult{}, context.Cause(ctx)
 	}
 	if err != nil {
-		return 0, err
+		return DownloadResult{}, err
 	}
+
 	// gowebdav reports zero for both an empty file and a missing size.
 	if entry.Size > 0 && n != entry.Size {
-		return 0, errors.New("webdav download size mismatch")
+		return DownloadResult{}, errors.New("webdav download size mismatch")
 	}
-	return n, nil
+	return DownloadResult{
+		Bytes: n,
+		ETag:  tag,
+	}, nil
+}
+
+func (c *Client) verifyDAVVersion(ctx context.Context, entry Entry) error {
+	info, err := c.davClient(ctx).Stat(entry.ID)
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	if err != nil {
+		var status gowebdav.StatusError
+		if errors.As(err, &status) {
+			return statusError("verify download metadata", status.Status)
+		}
+		return errors.New("无法复查 WebDAV 文件信息，请重试")
+	}
+
+	current, ok := info.(*gowebdav.File)
+	if !ok || current == nil || current.IsDir() || current.ETag() != entry.ETag ||
+		current.Size() != entry.Size || !current.ModTime().Equal(entry.ModifiedTime) {
+		return ErrFileChanged
+	}
+	return nil
 }
 
 func (c *Client) ChangeFile(ctx context.Context, parent, name, newName string) error {

@@ -240,14 +240,14 @@ func (r *transfer) remoteDigest(ctx context.Context, d drive, id string, e webda
 	h := sha256.New()
 	r.job.Total += e.Size
 	count := r.phase("verify_remote", e.ID, e.Size)
-	n, err := d.remote.Download(ctx, e, io.MultiWriter(h, counter(func(n int64) { count.Add(n) })))
-	r.job.Bytes += n
+	result, err := d.remote.Download(ctx, e, io.MultiWriter(h, counter(func(n int64) { count.Add(n) })))
+	r.job.Bytes += result.Bytes
 	if err != nil {
 		return nil, err
 	}
 
 	digest := h.Sum(nil)
-	if strong {
+	if strong && result.ETag == e.ETag {
 		now := core.Now()
 		fp := model.RebuildFingerprint(model.FingerprintSnapshot{
 			ID:          key,

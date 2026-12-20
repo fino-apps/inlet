@@ -16,3 +16,4 @@ ensure_key() {
     fi
 }
 ensure_key INLET_WEBDAV_CREDENTIAL_KEY inlet.env
+ensure_key PAGINATION_ENCODED_KEY inlet.env
