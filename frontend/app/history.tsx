@@ -39,13 +39,36 @@ const fullTime = (j: Job) =>
     dateStyle: "short",
     timeStyle: "short",
   });
-function shortLabel(loc: Job["source"], name?: string) {
-  const base = name?.includes("/")
+function baseName(name?: string) {
+  return name?.includes("/")
     ? name.split("/").filter(Boolean).at(-1) || name
     : name || "已移除";
-  if (loc.path === "." || !loc.path) return base;
-  const leaf = loc.path.split("/").filter(Boolean).at(-1) || loc.path;
-  return base + " / " + leaf;
+}
+function pathParts(path?: string) {
+  if (!path || path === ".") return [];
+  return path.split("/").filter(Boolean);
+}
+function formatTransferRoute(j: Job) {
+  const srcBase = baseName(j.sourceName);
+  const dstBase = baseName(j.targetName);
+  const srcParts = pathParts(j.source.path);
+  const dstParts = pathParts(j.target.path);
+  const srcLeaf = srcParts.at(-1);
+  const dstLeaf = dstParts.at(-1);
+  if (srcLeaf && dstLeaf && srcLeaf === dstLeaf) {
+    const srcParent = srcParts.at(-2);
+    const dstParent = dstParts.at(-2);
+    return {
+      from: srcParent ? srcBase + " / " + srcParent : srcBase,
+      to: dstParent ? dstBase + " / " + dstParent : dstBase,
+      itemName: srcLeaf,
+    };
+  }
+  return {
+    from: srcLeaf ? srcBase + " / " + srcLeaf : srcBase,
+    to: dstLeaf ? dstBase + " / " + dstLeaf : dstBase,
+    itemName: "",
+  };
 }
 function summaryCounts(j: Job) {
   const parts: string[] = [];
@@ -117,10 +140,10 @@ function HistoryList({ jobs, notify }: { jobs: Job[] } & Notify) {
       {jobs.map((j) => {
         const fullRoute =
           label(j.source, j.sourceName) + " → " + label(j.target, j.targetName);
-        const shortRoute =
-          shortLabel(j.source, j.sourceName) +
-          " → " +
-          shortLabel(j.target, j.targetName);
+        const route = formatTransferRoute(j);
+        const showItemName =
+          !!route.itemName &&
+          !(j.status === "running" && j.current === route.itemName);
         return (
           <article className="panel-item history-item" key={j.id}>
             <div className="history-top">
@@ -138,6 +161,7 @@ function HistoryList({ jobs, notify }: { jobs: Job[] } & Notify) {
               <span className="row-actions history-actions">
                 {active(j) ? (
                   <button
+                    className="history-text-btn"
                     disabled={!!pending}
                     onClick={() => act(j.id, "cancelTransfer")}
                   >
@@ -178,21 +202,37 @@ function HistoryList({ jobs, notify }: { jobs: Job[] } & Notify) {
                 )}
               </span>
             </div>
-            <div className="truncate history-route" title={fullRoute}>
-              {shortRoute}
+            <div className="history-route" title={fullRoute}>
+              <span className="history-route-part">{route.from}</span>
+              <span className="history-route-arrow" aria-hidden="true">
+                →
+              </span>
+              <span className="history-route-part">{route.to}</span>
             </div>
+            {showItemName && (
+              <small
+                className="truncate history-item-name"
+                title={route.itemName}
+              >
+                {route.itemName}
+              </small>
+            )}
             {j.status === "running" && (
               <>
-                <small className="truncate" title={j.current || "根目录"}>
-                  {phases[j.phase || "scan"]} · {j.current || "根目录"}
+                <div className="history-progress-meta">
+                  <small
+                    className="truncate"
+                    title={j.current || "根目录"}
+                  >
+                    {phases[j.phase || "scan"]} · {j.current || "根目录"}
+                  </small>
                   {Number(j.fileSize) > 0 && (
-                    <>
-                      {" "}
-                      · {size(Number(j.fileBytes || 0))} /{" "}
+                    <small className="history-progress-size">
+                      {size(Number(j.fileBytes || 0))} /{" "}
                       {size(Number(j.fileSize))}
-                    </>
+                    </small>
                   )}
-                </small>
+                </div>
                 <progress
                   aria-label="当前文件传输进度"
                   max={Number(j.fileSize) || 1}

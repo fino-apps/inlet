@@ -1021,9 +1021,46 @@ article .line small {
   min-height: 26px;
   padding: 0;
 }
+.history-actions button.history-text-btn {
+  width: auto;
+  padding: 0 6px;
+  white-space: nowrap;
+}
 .history-route {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 5px;
+  min-width: 0;
   font-size: 12.5px;
   color: var(--ink);
+}
+.history-route-part {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.history-route-arrow {
+  flex: none;
+  color: var(--sub);
+}
+.history-item-name {
+  margin: 0;
+  color: var(--sub);
+}
+.history-progress-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.history-progress-meta > .truncate {
+  flex: 1;
+  min-width: 0;
+}
+.history-progress-size {
+  flex: none;
+  white-space: nowrap;
+  color: var(--sub);
 }
 .head-action {
   min-height: 28px;
