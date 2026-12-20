@@ -92,7 +92,7 @@ export const useJobs = (before = "", taskId = "") =>
   useQuery({
     queryKey: ["jobs", before, taskId],
     queryFn: ({ signal }) =>
-      api("listTransfers", { before, taskId, limit: 50 }, signal),
+      api("listTransfers", { before, taskId, limit: 20 }, signal),
     refetchInterval: (q) =>
       q.state.data?.activeCount || q.state.data?.transfers?.some(active)
         ? 1000

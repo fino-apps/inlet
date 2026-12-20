@@ -85,6 +85,9 @@ func (m *TransferDaoImpl) filteredQuery(ctx context.Context, filter model.Transf
 	if filter.TaskId != "" {
 		tx = tx.Where("task_id = ?", filter.TaskId)
 	}
+	if filter.BeforeID != "" {
+		tx = tx.Where("id < ?", filter.BeforeID)
+	}
 	return tx
 }
 

@@ -6,8 +6,9 @@ import (
 )
 
 type TransferFilter struct {
-	IDs    []TransferID
-	TaskId string
+	IDs      []TransferID
+	TaskId   string
+	BeforeID TransferID
 }
 
 func (t *Transfer) IsActive() bool {

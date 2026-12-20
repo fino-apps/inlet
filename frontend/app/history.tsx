@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -174,9 +174,14 @@ export function History({ taskId = "", notify }: { taskId?: string } & Notify) {
   const [pages, setPages] = useState([""]);
   const [clear, setClear] = useState(false);
   const { data, error, refetch } = useJobs(pages.at(-1), taskId);
+  const items = data?.transfers ?? [];
+  useEffect(() => {
+    if (data && pages.length > 1 && items.length === 0 && !data.nextBefore) {
+      setPages((prev) => prev.slice(0, -1));
+    }
+  }, [data, pages.length, items.length]);
   if (error || !data) return <State error={error} retry={refetch} />;
   const next = data.nextBefore;
-  const items = data.transfers ?? [];
   const current = !taskId && pages.length === 1 ? data.running : undefined;
   const jobs = current
     ? [current, ...items.filter((j) => j.id !== current.id)]

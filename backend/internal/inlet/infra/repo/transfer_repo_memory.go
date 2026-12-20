@@ -61,6 +61,9 @@ func (r *MemoryTransferRepo) ListTransfers(ctx context.Context, query model.List
 		if query.Filter.TaskId != "" && snapshot.TaskId != query.Filter.TaskId {
 			continue
 		}
+		if query.Filter.BeforeID != "" && snapshot.ID >= query.Filter.BeforeID {
+			continue
+		}
 		snapshots = append(snapshots, snapshot)
 	}
 

@@ -29,22 +29,39 @@ func (w *Workspace) Clear(ctx context.Context, id string, finished bool) error {
 
 func (w *Workspace) Transfers(ctx context.Context, before, task string, limit int) (*model.TransferList, error) {
 	if limit == 0 {
-		limit = 50
+		limit = 20
 	}
 
 	if limit < 1 || limit > 200 {
 		return nil, model.ErrInvalid
 	}
 
-	all, err := w.listAllTransfers(ctx)
+	page, err := w.transfers.ListTransfers(ctx, model.ListTransferQuery{
+		Filter: model.TransferFilter{
+			TaskId:   task,
+			BeforeID: model.TransferID(before),
+		},
+		PageSize:       limit,
+		SkipTotalCount: true,
+	})
 	if err != nil {
 		return nil, err
+	}
+
+	var all []*model.Transfer
+	if task == "" && before == "" {
+		all, err = w.listAllTransfers(ctx)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	out := &model.TransferList{}
+	out := &model.TransferList{
+		Transfers: make([]*model.Transfer, 0, len(page.Items)),
+	}
 	if w.current != nil {
 		snap := *w.current
 		if w.bytes != nil {
@@ -56,26 +73,15 @@ func (w *Workspace) Transfers(ctx context.Context, before, task string, limit in
 		out.Running = model.RebuildTransfer(snap)
 	}
 
-	var filtered []*model.Transfer
-	for _, j := range all {
-		if task != "" && j.TaskId() != task {
-			continue
-		}
-		if before != "" && string(j.ID()) >= before {
-			continue
-		}
+	for _, j := range page.Items {
 		if out.Running != nil && j.ID() == out.Running.ID() {
-			filtered = append(filtered, out.Running)
+			out.Transfers = append(out.Transfers, out.Running)
 			continue
 		}
-		filtered = append(filtered, j)
+		out.Transfers = append(out.Transfers, j)
 	}
-
-	if len(filtered) > limit {
-		out.Transfers = filtered[:limit]
-		out.NextBefore = string(filtered[limit-1].ID())
-	} else {
-		out.Transfers = filtered
+	if page.NextPageToken != "" && len(page.Items) > 0 {
+		out.NextBefore = string(page.Items[len(page.Items)-1].ID())
 	}
 
 	if task != "" || before != "" {
