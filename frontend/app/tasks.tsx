@@ -1,107 +1,23 @@
-import { useRows } from "./virtual";
+import { Picker } from "./directory-picker";
 import { useState } from "react";
-import {
-  ChevronRight,
-  Folder,
-  LoaderCircle,
-  Pencil,
-  Play,
-  Plus,
-  Trash2,
-} from "lucide-react";
+import { LoaderCircle, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import {
   api,
   active,
   root,
-  child,
-  label,
-  shortSourceLabel,
-  sourceLabel,
+  destinationLabel,
+  writeIssue,
   refresh,
-  useFiles,
   type Task,
   type Place,
   type Source,
   type Job,
   type Workspace,
 } from "./data";
-import { Dialog, Action, Crumbs, State, askMessage } from "./controls";
+import { Dialog, Action, State, askMessage } from "./controls";
 
 import { History, status, StatusIcon, time } from "./history";
 type Notify = { notify: (msg: string, action?: "activity") => void };
-function Picker({
-  options,
-  loc,
-  change,
-}: {
-  options: Source[];
-  loc: Place;
-  change: (p: Place) => void;
-}) {
-  const files = useFiles(loc);
-  const dirs = files.data?.filter((f) => f.directory);
-  const rows = useRows(dirs?.length ?? 0, 38);
-  return (
-    <div className="picker">
-      <select
-        aria-label="数据源"
-        title={
-          options.find((s) => s.id === loc.sourceId)
-            ? sourceLabel(options.find((s) => s.id === loc.sourceId)!)
-            : undefined
-        }
-        value={loc.sourceId}
-        onChange={(e) => change(root(e.target.value))}
-      >
-        {options.map((s) => (
-          <option key={s.id} value={s.id}>
-            {shortSourceLabel(s)}
-          </option>
-        ))}
-      </select>
-      <Crumbs loc={loc} change={change} />
-      <div ref={rows.ref}>
-        {files.error || files.isPending ? (
-          <State error={files.error} retry={files.refetch} />
-        ) : dirs?.length ? (
-          <div style={rows.style}>
-            {rows.items.map(({ index, start }) => {
-              const f = dirs[index];
-              return (
-                <button
-                  type="button"
-                  key={f.name}
-                  title={f.name}
-                  data-index={index}
-                  style={{ position: "absolute", top: start, height: 38 }}
-                  onKeyDown={(e) => {
-                    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                      e.preventDefault();
-                      rows.focus(
-                        Math.min(
-                          dirs.length - 1,
-                          Math.max(0, index + (e.key === "ArrowDown" ? 1 : -1)),
-                        ),
-                      );
-                    }
-                  }}
-                  onClick={() => change(child(loc, f.name))}
-                >
-                  <Folder />
-                  <span className="dirname">{f.name}</span>
-                  <ChevronRight />
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <small>无子目录，使用当前目录</small>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function Editor({
   sources,
   task,
@@ -122,10 +38,15 @@ function Editor({
   const [cloud, right] = useState(
     (initial ? task?.target : task?.source) ?? root(clouds[0].id),
   );
+  const [expanded, expand] = useState<boolean>();
+  const issue = writeIssue(
+    sources.find((s) => s.id === (upload ? cloud : nas).sourceId),
+  );
   return (
     <Dialog drawer title={task ? "编辑同步任务" : "新建同步任务"} close={close}>
       <Action
         text="保存任务"
+        disabled={!!issue}
         submit={async (form) => {
           await api("saveTask", {
             id: task?.id,
@@ -159,13 +80,37 @@ function Editor({
             云盘 → NAS
           </button>
         </div>
+        {[upload, !upload].map((local, i) => {
+          const loc = local ? nas : cloud;
+          return (
+            <div key={String(local)} className="endpoint">
+              <button
+                type="button"
+                aria-expanded={expanded === local}
+                onClick={() => expand(expanded === local ? undefined : local)}
+              >
+                <span>
+                  <small>
+                    {i ? "目标" : "来源"} · {local ? "NAS" : "云盘"}
+                  </small>
+                  {destinationLabel(loc, sources)}
+                </span>
+                <Pencil />
+              </button>
+              {expanded === local && (
+                <Picker
+                  loc={loc}
+                  change={local ? left : right}
+                  options={local ? roots : clouds}
+                />
+              )}
+            </div>
+          );
+        })}
+        {issue && <small role="alert">{issue}，请选择可写目标</small>}
         <small>
-          单向复制新增文件，保留目标内容。同名且内容相同则跳过，其余报告冲突。
+          仅复制新增文件，保留目标内容。内容相同则跳过，同名但内容不同则报告冲突。
         </small>
-        <strong>NAS · {upload ? "来源" : "目标"}</strong>
-        <Picker loc={nas} change={left} options={roots} />
-        <strong>云盘 · {upload ? "目标" : "来源"}</strong>
-        <Picker loc={cloud} change={right} options={clouds} />
       </Action>
     </Dialog>
   );
@@ -240,13 +185,19 @@ export function Tasks({
               <p>
                 {source(t.source)?.path ? "NAS → 云盘" : "云盘 → NAS"}
                 {" · "}
-                {label(t.source, source(t.source)?.name)} →{" "}
-                {label(t.target, source(t.target)?.name)}
+                {destinationLabel(t.source, data.sources)} →{" "}
+                {destinationLabel(t.target, data.sources)}
               </p>
               <small className={"status-label " + (last?.status || "")}>
                 {last && <StatusIcon status={last.status} />}
                 {last ? status[last.status] + " · " + time(last) : "尚未运行"}
               </small>
+              {last && !busy && (
+                <small>
+                  复制 {last.copied || 0} · 跳过 {last.skipped || 0} · 冲突{" "}
+                  {last.conflicts || 0} · 失败 {last.failed || 0}
+                </small>
+              )}
               <TaskHistory id={t.id} notify={notify} />
             </article>
           );

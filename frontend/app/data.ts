@@ -107,10 +107,21 @@ const accessSuffix = (s: Source) =>
         ? " · 可读写"
         : "";
 export const sourceLabel = (s: Source) => s.name + accessSuffix(s);
-export const shortSourceLabel = (s: Source) => {
-  const base = s.path ? s.path.split("/").filter(Boolean).at(-1) || s.name : s.name;
-  return base + accessSuffix(s);
+export const sourceName = (s: Source) =>
+  s.path ? s.path.split("/").filter(Boolean).at(-1) || s.name : s.name;
+export const shortSourceLabel = (s: Source) => sourceName(s) + accessSuffix(s);
+export const destinationLabel = (loc: Place, sources: Source[]) => {
+  const source = sources.find((s) => s.id === loc.sourceId);
+  return label(loc, source && sourceName(source));
 };
+export const writeIssue = (source?: Source) =>
+  !source
+    ? "数据源已移除"
+    : !source.path || source.access === "read-write"
+      ? ""
+      : source.access === "read-only"
+        ? "NAS 目录只读"
+        : "NAS 目录无写入权限";
 export const refresh = (key: string) =>
   cache.invalidateQueries({ queryKey: [key] });
 export const root = (sourceId: string): Place => ({ sourceId, path: "." });

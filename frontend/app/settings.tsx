@@ -1,3 +1,6 @@
+import { Menu, MenuButton, MenuItem } from "@szhsin/react-menu";
+import { useMutation } from "@tanstack/react-query";
+import { Ellipsis } from "lucide-react";
 import {
   Cloud,
   HardDrive,
@@ -11,6 +14,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import {
   api,
+  root,
   shortSourceLabel,
   sourceLabel,
   permission,
@@ -224,29 +228,81 @@ export function Settings({
               {data.sources
                 .filter((s) => !!s.path === local)
                 .map((s) => (
-                  <div className="item" key={s.id}>
-                    {local ? <HardDrive /> : <Cloud />}
-                    <div>
-                      <strong title={sourceLabel(s)}>
-                        {shortSourceLabel(s)}
-                      </strong>
-                      <small>{s.path || s.url}</small>
-                    </div>
-                    {!local && (
-                      <button title="编辑连接" onClick={() => setEdit(s)}>
-                        <Pencil />
-                      </button>
-                    )}
-                    <button title="移除" onClick={() => setRemove(s)}>
-                      <Trash2 />
-                    </button>
-                  </div>
+                  <SourceRow
+                    key={s.id}
+                    source={s}
+                    edit={() => setEdit(s)}
+                    remove={() => setRemove(s)}
+                  />
                 ))}
-              {local && <small>{permission}</small>}
+              {local && (
+                <details open={data.sources.some((s) => s.access === "denied")}>
+                  <summary>目录权限帮助</summary>
+                  <small>{permission}</small>
+                </details>
+              )}
             </section>
           ))}
         </>
       )}
     </Dialog>
+  );
+}
+
+function SourceRow({
+  source,
+  edit,
+  remove,
+}: {
+  source: Source;
+  edit: () => void;
+  remove: () => void;
+}) {
+  const test = useMutation({
+    mutationFn: () => api("listFiles", { location: root(source.id) }),
+  });
+  return (
+    <div className="item">
+      {source.path ? (
+        <HardDrive className="nas" />
+      ) : (
+        <Cloud className="cloud" />
+      )}
+      <div>
+        <strong title={sourceLabel(source)}>{shortSourceLabel(source)}</strong>
+        <small>{source.path || source.url}</small>
+        {test.isPending && <small role="status">正在读取根目录…</small>}
+        {test.isSuccess && (
+          <small role="status" className="done">
+            根目录可访问
+          </small>
+        )}
+        {test.error && <small role="alert">{test.error.message}</small>}
+      </div>
+      <Menu
+        aria-label="数据源操作"
+        align="end"
+        menuButton={
+          <MenuButton aria-label={shortSourceLabel(source) + " 更多操作"}>
+            <Ellipsis />
+          </MenuButton>
+        }
+      >
+        <MenuItem disabled={test.isPending} onClick={() => test.mutate()}>
+          <RefreshCw />
+          {source.path ? "检查访问" : "测试连接"}
+        </MenuItem>
+        {!source.path && (
+          <MenuItem onClick={edit}>
+            <Pencil />
+            编辑连接
+          </MenuItem>
+        )}
+        <MenuItem className="red" onClick={remove}>
+          <Trash2 />
+          移除数据源
+        </MenuItem>
+      </Menu>
+    </div>
   );
 }

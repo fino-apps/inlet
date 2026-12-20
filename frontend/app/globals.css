@@ -78,7 +78,7 @@ button {
 header {
   background: var(--paper);
   border-bottom: 1px solid var(--line);
-  padding: 10px 20px;
+  padding: 7px 18px;
   gap: 28px;
   flex: none;
 }
@@ -224,7 +224,7 @@ article,
   overflow-wrap: anywhere;
 }
 .line > :first-child,
-.item > div {
+.item > div:not(.szh-menu-container) {
   flex: 1;
 }
 main,
@@ -340,7 +340,7 @@ summary {
   color: var(--danger);
 }
 .pane,
-.compact {
+.browser {
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -348,7 +348,7 @@ summary {
   background: var(--paper);
 }
 .pane {
-  padding: 0 14px;
+  padding: 0 10px;
   position: relative;
 }
 .divider {
@@ -368,11 +368,12 @@ summary {
   gap: 4px;
 }
 .pane > .tools {
-  padding: 10px 0 6px;
-  min-height: 52px;
+  padding: 7px 0 3px;
+  height: 46px;
+  flex: none;
   gap: 6px;
 }
-.pane .tools > svg {
+.identity svg {
   width: 20px;
   height: 20px;
 }
@@ -380,7 +381,7 @@ summary {
   flex: 0 1 auto;
   min-width: 0;
   width: auto;
-  max-width: 48%;
+  max-width: 42%;
   font-weight: 600;
   border-color: transparent;
   padding: 5px 4px 5px 2px;
@@ -407,8 +408,7 @@ summary {
 }
 .crumbs {
   min-height: 36px;
-  padding: 0 0 8px;
-  overflow-x: auto;
+  overflow: hidden;
   gap: 2px;
   color: var(--sub);
   font-size: 13px;
@@ -430,19 +430,25 @@ summary {
   text-overflow: ellipsis;
   overflow: hidden;
 }
+.crumbs span:not(:first-child, :last-child) {
+  max-width: 35%;
+  flex-shrink: 1;
+}
 .crumbs span:last-child {
+  flex: 0 1 auto;
   color: var(--ink);
 }
 .grid {
   display: grid;
   align-items: center;
-  grid-template-columns: 18px minmax(0, 1fr) 80px 110px;
+  grid-template-columns: 18px minmax(0, 1fr) 74px 96px 29px;
   gap: 9px;
   padding: 0 9px;
   font-size: 12px;
 }
 .head {
   border-block: 1px solid var(--line);
+  background: var(--hover);
   min-height: 34px;
   flex: none;
 }
@@ -457,7 +463,7 @@ summary {
   padding-block: 4px;
 }
 .row {
-  height: 41px;
+  height: 40px;
   border-radius: 7px;
   cursor: default;
   user-select: none;
@@ -485,17 +491,182 @@ summary {
   outline: 2px dashed var(--accent);
   outline-offset: -3px;
 }
-footer,
-.actions {
+footer {
   border-top: 1px solid var(--line);
-  height: 48px;
+  padding: 0 8px;
+  height: 32px;
   flex: none;
   justify-content: space-between;
   font-size: 12px;
 }
-.actions {
-  justify-content: center;
+footer span:first-child {
+  flex: none;
+}
+footer span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.browser > .tabs,
+.tools .find {
+  display: none;
+}
+.browser > [data-panel-group] {
+  min-height: 0;
+}
+.pane[data-active="true"] {
+  box-shadow: inset 0 2px var(--accent);
+}
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
   font-size: 13px;
+  border-right: 1px solid var(--line);
+  padding: 0 10px 0 6px;
+}
+.pathbar,
+.actions {
+  display: flex;
+  align-items: center;
+  height: 48px;
+  flex: none;
+  gap: 2px;
+  font-size: 13px;
+}
+.pathbar > button {
+  color: var(--sub);
+  flex: none;
+  min-height: 30px;
+  padding: 5px;
+}
+.pathbar .crumbs {
+  margin-left: 5px;
+}
+.crumbs select {
+  width: 44px;
+  padding: 2px;
+  border-color: transparent;
+}
+.crumbs span:last-child button {
+  font-weight: 600;
+}
+.pane:has(.actions) .pathbar {
+  display: none;
+}
+.actions {
+  gap: 5px;
+}
+.actions > button {
+  flex: none;
+}
+.selection {
+  flex: 1;
+  font-size: 12px;
+}
+.selection button {
+  font-size: 12px;
+  min-height: 0;
+  display: block;
+  padding: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: var(--accent);
+}
+.selection strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grid > :nth-child(3) {
+  text-align: right;
+  justify-content: end;
+}
+.grid > :nth-child(4) {
+  text-align: right;
+  justify-content: end;
+}
+.filename {
+  gap: 0;
+}
+.filename svg {
+  margin-right: 8px;
+}
+.filename i {
+  font-style: normal;
+  flex: none;
+}
+.row-menu {
+  opacity: 0;
+  min-height: 28px;
+}
+.row:hover .row-menu,
+.row:focus-within .row-menu {
+  opacity: 1;
+}
+.rows .state > svg {
+  width: 36px;
+  height: 36px;
+  color: var(--folder);
+  stroke-width: 1.4;
+}
+.rows .state strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+.szh-menu-container .szh-menu {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  border-radius: 9px;
+  padding: 5px;
+  min-width: 184px;
+  font-size: 13px;
+}
+.szh-menu .szh-menu__item {
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 5px;
+}
+.szh-menu .szh-menu__item--hover {
+  background: var(--hover);
+}
+.szh-menu .szh-menu__divider {
+  background: var(--line);
+  margin: 4px;
+}
+.szh-menu .szh-menu__item--disabled {
+  color: var(--sub);
+  opacity: 0.6;
+}
+kbd {
+  margin-left: auto;
+  color: var(--sub);
+}
+.target-path,
+.endpoint button span {
+  overflow-wrap: anywhere;
+}
+.endpoint > button {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  white-space: normal;
+  border-color: var(--line);
+  padding: 10px 12px;
+}
+.endpoint > button svg {
+  color: var(--sub);
+}
+.endpoint .picker {
+  margin-top: 5px;
+}
+dialog {
+  overscroll-behavior: contain;
 }
 .tabs {
   background: var(--bg);
@@ -657,37 +828,72 @@ progress {
 }
 @container (max-width:480px) {
   .grid {
-    grid-template-columns: 17px minmax(0, 1fr) 70px;
+    grid-template-columns: 16px minmax(0, 1fr) 64px 30px;
+    gap: 6px;
+    padding: 0 5px;
   }
-  .grid > :last-child {
+  .grid > :nth-child(4) {
     display: none;
   }
   .pane .tools {
-    gap: 4px;
+    gap: 2px;
+  }
+  .tools .find {
+    display: flex;
+    margin-left: auto;
+  }
+  .tools .search,
+  .tools.filtering .find,
+  .tools.filtering > button:not(.find) {
+    display: none;
+  }
+  .tools.filtering select {
+    flex: 0 1 36%;
+  }
+  .tools.filtering .search {
+    display: flex;
+    flex: 1;
   }
   .tools select {
-    max-width: 42%;
+    flex: 1;
+    max-width: none;
   }
-  .search {
-    flex: 1 1 100px;
-    min-width: 88px;
-  }
-}
-@container (max-width:330px) {
-  .grid {
-    grid-template-columns: 16px minmax(0, 1fr);
-  }
-  .grid > :nth-child(3) {
-    display: none;
+  .identity {
+    padding: 0 5px;
+    gap: 4px;
   }
   .actions {
     gap: 1px;
   }
-  .tools select {
-    max-width: 32%;
+  .actions .primary {
+    padding: 5px;
   }
-  .search svg {
+}
+@container (max-width:330px) {
+  .grid {
+    grid-template-columns: 16px minmax(0, 1fr) 28px;
+  }
+  .tools.filtering .identity,
+  .grid > :nth-child(3),
+  .identity svg,
+  .pathbar > button:nth-child(-n + 2) {
     display: none;
+  }
+  .actions .primary {
+    font-size: 12px;
+    gap: 1px;
+  }
+  .actions > button:has(> svg:only-child),
+  .pane .tools button {
+    padding: 3px;
+  }
+  .actions .selection strong {
+    font-size: 11px;
+  }
+}
+@media (hover: none) {
+  .row-menu {
+    opacity: 1;
   }
 }
 @media (max-width: 760px) {
@@ -705,7 +911,9 @@ progress {
   .tasks section > article {
     padding: 12px;
   }
-  .compact > .tabs {
+  .browser > .tabs {
+    display: flex;
+    flex: none;
     margin: 8px 12px 0;
   }
   .pane {
@@ -715,9 +923,47 @@ progress {
   .line {
     flex-wrap: wrap;
   }
-  .pane > .tools {
-    padding-top: 8px;
+  .browser .inactive,
+  .browser .divider,
+  .drag-tip,
+  .pane:has(.actions) footer {
+    display: none;
   }
+  .browser .shown {
+    flex: 1 !important;
+  }
+  .pane[data-active="true"] {
+    box-shadow: none;
+  }
+  .pane:has(.actions) .pathbar {
+    display: flex;
+  }
+  .actions {
+    order: 1;
+    height: auto;
+    min-height: 64px;
+    border-top: 1px solid var(--line);
+    padding: 6px 0 calc(6px + env(safe-area-inset-bottom));
+  }
+  .actions > button,
+  .pane .tools button,
+  .szh-menu .szh-menu__item {
+    min-height: 40px;
+  }
+  .browser .tabs button {
+    min-height: 38px;
+  }
+  footer {
+    padding-bottom: env(safe-area-inset-bottom);
+    height: calc(32px + env(safe-area-inset-bottom));
+  }
+  .browser > [data-panel-group] {
+    flex: 1;
+  }
+  .pane .row-menu {
+    opacity: 1;
+  }
+
   .steps {
     font-size: 12px;
     gap: 5px;
@@ -755,6 +1001,7 @@ progress {
     flex-basis: 100%;
   }
   .toast {
+    bottom: calc(68px + env(safe-area-inset-bottom));
     width: 90%;
   }
 }
@@ -808,7 +1055,6 @@ progress {
   button:hover .theme-icon {
     transform: rotate(18deg) scale(1.06);
   }
-  .actions,
   .drawer,
   aside {
     animation: appear 0.16s ease-out;
@@ -825,4 +1071,15 @@ progress {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+#root:has(.drag-hint) > .toast {
+  display: none;
+}
+.drag-hint {
+  pointer-events: none;
+  max-width: 80vw;
+}
+.browser:has(.drag-hint) {
+  cursor: copy;
+  user-select: none;
 }

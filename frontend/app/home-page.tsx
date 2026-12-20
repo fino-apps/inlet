@@ -1,5 +1,14 @@
+import { FileDrag, FileRow } from "./file-drag";
+import { useDroppable } from "@dnd-kit/core";
+import { useDirectory } from "./navigation";
+import {
+  CopyDialog,
+  FileActions,
+  menuAt,
+  type MenuPoint,
+} from "./file-actions";
 import { useRows } from "./virtual";
-import { useMemo, useEffect, useRef, useState, type DragEvent } from "react";
+import { useMemo, useEffect, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import {
   HardDrive,
@@ -9,14 +18,14 @@ import {
   Search,
   Folder,
   File,
-  Trash2,
-  Pencil,
-  X,
-  ArrowUpFromLine,
-  ArrowDownToLine,
+  Ellipsis,
+  ArrowLeft,
+  ArrowRight,
+  FolderOpen,
+  FileArchive,
+  Music,
   ArrowUp,
   ArrowDown,
-  LoaderCircle,
   FileImage,
   FileText,
   FileVideo,
@@ -24,61 +33,107 @@ import {
 import {
   api,
   child,
-  label,
+  destinationLabel,
+  writeIssue,
   permission,
   refresh,
   root,
   size,
-  shortSourceLabel,
+  sourceName,
   sourceLabel,
   useFiles,
   type Entry,
   type Place,
   type Source,
 } from "./data";
-import { Action, askMessage, Crumbs, Dialog, State } from "./controls";
+import { FileDialog } from "./file-dialog";
+import { askMessage, Crumbs, State } from "./controls";
 
 const collator = new Intl.Collator("zh", { numeric: true });
-const mime = "application/x-inlet";
 const columns = { name: "名称", size: "大小", modified: "修改时间" };
 type Column = keyof typeof columns;
-const fileIcon = (e: Entry) =>
-  e.directory
-    ? Folder
-    : /\.(png|jpe?g|gif|webp)$/i.test(e.name)
-      ? FileImage
-      : /\.(mp4|mov|mkv)$/i.test(e.name)
-        ? FileVideo
-        : /\.(txt|pdf|docx?)$/i.test(e.name)
-          ? FileText
-          : File;
+function fileIcon(f: Entry) {
+  if (f.directory) return Folder;
+  if (/\.(png|jpe?g|gif|webp)$/i.test(f.name)) return FileImage;
+  if (/\.(mp4|mov|mkv)$/i.test(f.name)) return FileVideo;
+  if (/\.(txt|pdf|docx?)$/i.test(f.name)) return FileText;
+  if (/\.(zip|rar|7z|gz|tar)$/i.test(f.name)) return FileArchive;
+  if (/\.(mp3|wav|flac)$/i.test(f.name)) return Music;
+  return File;
+}
 
 type Notify = (message: string, action?: "activity") => void;
 type PaneProps = {
   local: boolean;
-  loc: Place;
-  change: (p: Place) => void;
+  directory: ReturnType<typeof useDirectory>;
   sources: Source[];
   opposite: Place;
   notify: Notify;
+  active: boolean;
+  activate: () => void;
+  files: ReturnType<typeof useFiles>;
+  targetError: boolean;
 };
-function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
-  const files = useFiles(loc);
-  const readOnly =
-    local &&
-    sources.find((s) => s.id === loc.sourceId)?.access !== "read-write";
+function Pane({
+  local,
+  directory,
+  sources,
+  opposite,
+  notify,
+  active,
+  activate,
+  files,
+  targetError,
+}: PaneProps) {
+  const { loc, change, back, forward } = directory;
+  const source = sources.find((s) => s.id === loc.sourceId)!;
+  const readOnly = !!writeIssue(source);
+  const targetIssue =
+    writeIssue(sources.find((s) => s.id === opposite.sourceId)) ||
+    (targetError ? "目标目录不可用" : "");
+  const [menu, setMenu] = useState<MenuPoint>();
+  const [searching, search] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const [focused, focus] = useState(0);
+  const parent = () =>
+    change({ ...loc, path: loc.path.split("/").slice(0, -1).join("/") || "." });
   const [query, filter] = useState(""),
     [sort, order] = useState<Column>("name"),
     [desc, reverse] = useState(false);
   const [selected, select] = useState<string[]>([]),
     anchor = useRef(-1);
   const [modal, open] = useState(""),
-    [over, hover] = useState(""),
     [sending, send] = useState(false),
     [spinning, setSpinning] = useState(false),
     spinTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(spinTimer.current), []);
 
+  function updateQuery(value: string) {
+    filter(value);
+    select([]);
+    anchor.current = -1;
+    focus(0);
+    rows.ref.current?.scrollTo(0, 0);
+  }
+  useEffect(() => {
+    if (!active) return;
+    const find = (e: KeyboardEvent) => {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "f" &&
+        !e.shiftKey &&
+        !document.querySelector("dialog[open]") &&
+        rows.ref.current?.getClientRects().length &&
+        document.activeElement !== searchInput.current
+      ) {
+        e.preventDefault();
+        search(true);
+        requestAnimationFrame(() => searchInput.current?.select());
+      }
+    };
+    document.addEventListener("keydown", find);
+    return () => document.removeEventListener("keydown", find);
+  }, [active]);
   const list = useMemo(
     () =>
       (files.data ?? [])
@@ -93,14 +148,29 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
         ),
     [files.data, query, sort, desc],
   );
-  const rows = useRows(list.length);
-  const visible = useMemo(() => new Set(list.map((f) => f.name)), [list]);
-  const chosen = selected.filter((n) => visible.has(n));
+  const rows = useRows(list.length, 40);
+  const tabStop = rows.items.some((r) => r.index === focused)
+    ? focused
+    : rows.items[0]?.index;
+  const visible = useMemo(() => new Map(list.map((f) => [f.name, f])), [list]);
+  const chosen = files.error ? [] : selected.filter((n) => visible.has(n));
+  if (files.isSuccess && chosen.length !== selected.length) select(chosen);
   const checkedNames = new Set(chosen);
-  const destination = label(
-    opposite,
-    sources.find((s) => s.id === opposite.sourceId)?.name,
-  );
+  const destination = destinationLabel(opposite, sources);
+  const selection = chosen.map((n) => visible.get(n)!);
+  const total = selection.some((f) => f.directory)
+    ? ""
+    : size(selection.reduce((n, f) => n + Number(f.size || 0), 0));
+  const copy = () => {
+    void transfer(
+      chosen.map((n) => child(loc, n)),
+      opposite,
+    ).catch((e) => notify(askMessage(e)));
+  };
+  function showMenu(point: MenuPoint, i: number) {
+    if (!checkedNames.has(list[i].name)) pick(i, false, false);
+    setMenu(point);
+  }
   function pick(i: number, range: boolean, multi: boolean) {
     const name = list[i].name;
     if (range && anchor.current >= 0) {
@@ -122,69 +192,49 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
   }
   async function transfer(items: Place[], target: Place) {
     if (sending || !items.length) return;
+    const issue = writeIssue(sources.find((s) => s.id === target.sourceId));
+    if (issue) throw Error(issue);
     send(true);
     try {
       await api("enqueueTransfer", { sources: items, target });
-      notify(items.length + " 项已加入传输", "activity");
+      notify(
+        items.length + " 项已加入传输 · " + destinationLabel(target, sources),
+        "activity",
+      );
+      open("");
       select([]);
-    } catch (e) {
-      notify(askMessage(e));
     } finally {
       send(false);
       refresh("jobs");
     }
   }
-  function drop(target: Place) {
-    return {
-      onDragOver: (e: DragEvent) => {
-        if (e.dataTransfer.types.includes(mime)) {
-          e.preventDefault();
-          e.stopPropagation();
-          e.dataTransfer.dropEffect = "copy";
-          hover(target.path);
-        }
-      },
-      onDrop: (e: DragEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        hover("");
-        const raw = e.dataTransfer.getData(mime);
-        if (!raw) return;
-        try {
-          const items = JSON.parse(raw) as Place[];
-          if (
-            Array.isArray(items) &&
-            items.every(
-              (p) =>
-                p?.sourceId === opposite.sourceId && typeof p.path === "string",
-            )
-          )
-            void transfer(items, target);
-        } catch {
-          notify("拖放内容无效");
-        }
-      },
-    };
-  }
+  const writable = !readOnly && files.isSuccess;
+  const { setNodeRef, isOver } = useDroppable({
+    id: loc.sourceId,
+    disabled: !writable,
+    data: { target: loc },
+  });
   const match = !!query;
   return (
     <section
-      className={"pane " + (over === loc.path ? "drop" : "")}
+      className={"pane " + (isOver ? "drop" : "")}
       aria-label={local ? "NAS" : "云盘"}
-      {...drop(loc)}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) hover("");
+      data-active={active}
+      onFocusCapture={activate}
+      onPointerDownCapture={activate}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !menu && !modal) select([]);
       }}
+      ref={setNodeRef}
     >
-      <div className="tools">
-        {local ? <HardDrive className="nas" /> : <Cloud className="cloud" />}
+      <div className={"tools" + (searching ? " filtering" : "")}>
+        <strong className="identity">
+          {local ? <HardDrive className="nas" /> : <Cloud className="cloud" />}
+          {local ? "NAS" : "云盘"}
+        </strong>
         <select
           aria-label={local ? "切换 NAS 目录" : "切换云盘"}
-          title={
-            sources.find((s) => s.id === loc.sourceId)
-              ? sourceLabel(sources.find((s) => s.id === loc.sourceId)!)
-              : undefined
-          }
+          title={sourceLabel(source)}
           value={loc.sourceId}
           onChange={(e) => change(root(e.target.value))}
         >
@@ -192,21 +242,38 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
             .filter((s) => !!s.path === local)
             .map((s) => (
               <option key={s.id} value={s.id}>
-                {shortSourceLabel(s)}
+                {sourceName(s)}
               </option>
             ))}
         </select>
+        <button
+          className="find"
+          aria-pressed={match}
+          aria-label="筛选当前目录"
+          title={match ? "正在筛选 " + query : "筛选当前目录"}
+          onClick={() => {
+            search(true);
+            requestAnimationFrame(() => searchInput.current?.focus());
+          }}
+        >
+          <Search />
+        </button>
         <label className="search">
           <Search />
           <input
+            ref={searchInput}
             type="search"
-            aria-label="过滤当前目录"
-            placeholder="搜索当前目录"
+            aria-label="筛选当前目录"
+            placeholder="筛选当前目录"
             value={query}
-            onChange={(e) => {
-              filter(e.target.value);
-              select([]);
-              anchor.current = -1;
+            onChange={(e) => updateQuery(e.target.value)}
+            onBlur={() => search(false)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                updateQuery("");
+                e.currentTarget.blur();
+              }
             }}
           />
         </label>
@@ -216,7 +283,10 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
           onClick={() => {
             setSpinning(true);
             window.clearTimeout(spinTimer.current);
-            spinTimer.current = window.setTimeout(() => setSpinning(false), 550);
+            spinTimer.current = window.setTimeout(
+              () => setSpinning(false),
+              550,
+            );
             files.refetch();
             if (local) refresh("workspace");
           }}
@@ -224,18 +294,59 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
           <RefreshCw className={files.isFetching || spinning ? "spin" : ""} />
         </button>
         <button
-          disabled={readOnly}
+          disabled={readOnly || !files.isSuccess}
           title="新建文件夹"
           onClick={() => open("新建文件夹")}
         >
           <FolderPlus />
         </button>
       </div>
-      <Crumbs loc={loc} change={change} />
+      <div className="pathbar">
+        <button title="后退" disabled={!back} onClick={back}>
+          <ArrowLeft />
+        </button>
+        <button title="前进" disabled={!forward} onClick={forward}>
+          <ArrowRight />
+        </button>
+        <button title="上级目录" disabled={loc.path === "."} onClick={parent}>
+          <ArrowUp />
+        </button>
+        <Crumbs loc={loc} change={change} />
+      </div>
+      {!!chosen.length && (
+        <FileActions
+          local={local}
+          count={chosen.length}
+          total={total}
+          readOnly={readOnly}
+          destination={destination}
+          issue={targetIssue}
+          sending={sending}
+          copy={copy}
+          open={open}
+          cancel={() => select([])}
+          menu={menu}
+          setMenu={setMenu}
+          copyPath={async () => {
+            try {
+              await navigator.clipboard.writeText(child(loc, chosen[0]).path);
+              notify("已复制相对路径");
+            } catch {
+              notify("无法访问剪贴板，请在属性中复制路径");
+            }
+          }}
+        />
+      )}
       <div className="grid head">
         <input
           type="checkbox"
           aria-label="全选"
+          disabled={!list.length || !!files.error}
+          ref={(el) => {
+            if (el)
+              el.indeterminate =
+                chosen.length > 0 && chosen.length < list.length;
+          }}
           checked={!!list.length && chosen.length === list.length}
           onChange={(e) =>
             select(e.target.checked ? list.map((f) => f.name) : [])
@@ -254,6 +365,7 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
             {sort === k && (desc ? <ArrowDown /> : <ArrowUp />)}
           </button>
         ))}
+        <span />
       </div>
       <div
         className="rows"
@@ -271,22 +383,33 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
           <>
             <State error={files.error} retry={files.refetch} />
             {local && <small>{permission}</small>}
+            {loc.path !== "." && (
+              <button
+                className="outline"
+                onClick={() => change(root(loc.sourceId))}
+              >
+                返回根目录
+              </button>
+            )}
           </>
         ) : !list.length ? (
           <div className="state" role="status">
-            <span>{match ? "没有匹配的文件" : "此目录为空"}</span>
-            {match && (
-              <button
-                className="outline"
-                type="button"
-                onClick={() => {
-                  filter("");
-                  select([]);
-                  anchor.current = -1;
-                }}
-              >
-                清空搜索
+            {match ? <Search /> : <FolderOpen />}
+            <strong>{match ? "没有匹配的文件" : "此文件夹为空"}</strong>
+            {match ? (
+              <button className="link" onClick={() => updateQuery("")}>
+                清除筛选
               </button>
+            ) : readOnly ? (
+              <small>{writeIssue(source)}</small>
+            ) : (
+              <>
+                <small className="drag-tip">可从另一侧拖放文件到这里</small>
+                <button className="link" onClick={() => open("新建文件夹")}>
+                  <FolderPlus />
+                  新建文件夹
+                </button>
+              </>
             )}
           </div>
         ) : (
@@ -298,43 +421,63 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
           >
             {rows.items.map(({ index: i, start }) => {
               const f = list[i];
+              const extension = f.directory
+                ? ""
+                : (f.name.match(/(?!^)\.[^.]{1,10}$/)?.[0] ?? "");
               const Icon = fileIcon(f),
                 checked = checkedNames.has(f.name),
                 place = child(loc, f.name);
+              const names = checked ? chosen : [f.name];
               return (
-                <div
+                <FileRow
+                  place={place}
+                  canDrop={!!f.directory && writable}
+                  selectItems={() => select(names)}
+                  copyTo={(target) =>
+                    void transfer(
+                      names.map((n) => child(loc, n)),
+                      target,
+                    ).catch((e) => notify(askMessage(e)))
+                  }
                   key={f.name}
                   data-index={i}
                   style={{ position: "absolute", width: "100%", top: start }}
                   aria-posinset={i + 1}
                   aria-setsize={list.length}
-                  tabIndex={0}
-                  role="option"
-                  aria-selected={checked}
-                  className={"grid row " + (over === place.path ? "drop" : "")}
-                  draggable
-                  {...(f.directory ? drop(place) : {})}
-                  onDragStart={(e) => {
-                    const names = checked ? chosen : [f.name];
-                    select(names);
-                    e.dataTransfer.effectAllowed = "copy";
-                    e.dataTransfer.setData(
-                      mime,
-                      JSON.stringify(names.map((n) => child(loc, n))),
+                  tabIndex={tabStop === i ? 0 : -1}
+                  onFocus={() => focus(i)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.currentTarget.focus();
+                    showMenu(
+                      { x: e.clientX, y: e.clientY, trigger: e.currentTarget },
+                      i,
                     );
                   }}
+                  role="option"
+                  aria-selected={checked}
                   onClick={(e) => pick(i, e.shiftKey, e.metaKey || e.ctrlKey)}
                   onDoubleClick={() => f.directory && change(place)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && f.directory) change(place);
+                    if (
+                      e.key === "ContextMenu" ||
+                      (e.shiftKey && e.key === "F10")
+                    ) {
+                      e.preventDefault();
+                      showMenu(menuAt(e.currentTarget), i);
+                    }
+                    if (
+                      e.key === "Enter" &&
+                      e.target === e.currentTarget &&
+                      f.directory
+                    )
+                      change(place);
                     if (e.key === "Backspace" && loc.path !== ".") {
                       e.preventDefault();
-                      const parent =
-                        loc.path.split("/").slice(0, -1).join("/") || ".";
-                      change({ ...loc, path: parent });
+                      parent();
                     }
-                    if (e.key === "Escape") select([]);
-                    if (e.key === " ") {
+
+                    if (e.key === " " && e.target === e.currentTarget) {
                       e.preventDefault();
                       pick(i, e.shiftKey, true);
                     }
@@ -384,8 +527,9 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
                         }
                       }}
                     >
-                      {f.name}
+                      {f.name.slice(0, f.name.length - extension.length)}
                     </span>
+                    {extension && <i>{extension}</i>}
                   </span>
                   <span>{f.directory ? "—" : size(Number(f.size || 0))}</span>
                   <span>
@@ -401,113 +545,71 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
                         )
                       : "—"}
                   </span>
-                </div>
+                  <button
+                    className="row-menu"
+                    tabIndex={-1}
+                    aria-label={"更多操作 " + f.name}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      showMenu(menuAt(e.currentTarget), i);
+                    }}
+                  >
+                    <Ellipsis />
+                  </button>
+                </FileRow>
               );
             })}
           </div>
         )}
       </div>
-      {chosen.length ? (
-        <div className="actions">
-          <button title="取消选择" onClick={() => select([])}>
-            <X />
-            {chosen.length}
-          </button>
-          <button
-            className="primary"
-            disabled={sending}
-            title={"传输到 " + destination}
-            onClick={() =>
-              transfer(
-                chosen.map((n) => child(loc, n)),
-                opposite,
-              )
-            }
-          >
-            {sending ? (
-              <LoaderCircle className="spin" />
-            ) : local ? (
-              <ArrowUpFromLine />
-            ) : (
-              <ArrowDownToLine />
-            )}
-            {local ? "上传" : "下载"}
-          </button>
-          <button
-            title="重命名"
-            disabled={readOnly || chosen.length !== 1}
-            onClick={() => open("重命名")}
-          >
-            <Pencil />
-          </button>
-          <button
-            disabled={readOnly}
-            className="red"
-            title="删除"
-            onClick={() => open("删除")}
-          >
-            <Trash2 />
-          </button>
-        </div>
+      <footer>
+        <span>
+          {match
+            ? "匹配 " + list.length + " / " + (files.data?.length ?? 0)
+            : list.length}{" "}
+          项
+        </span>
+        {chosen.length > 0 && loc.path !== "." && (
+          <span className="dirname" title={loc.path}>
+            /{loc.path}
+          </span>
+        )}
+        <span>
+          {files.error
+            ? "目录不可用"
+            : local
+              ? writeIssue(source) || "可读写"
+              : "WebDAV"}
+        </span>
+      </footer>
+      {modal === "复制" ? (
+        <CopyDialog
+          sources={sources.filter((s) => !!s.path !== local)}
+          initial={opposite}
+          items={chosen}
+          close={() => open("")}
+          submit={(target) =>
+            transfer(
+              chosen.map((n) => child(loc, n)),
+              target,
+            )
+          }
+        />
       ) : (
-        <footer>
-          {list.length} 项<span>{local ? "NAS" : "WebDAV"}</span>
-        </footer>
-      )}
-      {modal && (
-        <Dialog title={modal} close={() => open("")}>
-          <Action
-            text={modal === "删除" ? "永久删除" : "确定"}
-            danger={modal === "删除"}
-            submit={async (form) => {
-              if (modal !== "新建文件夹" && !chosen.length)
-                throw Error("所选项目已变更，请刷新后重试");
-              const name = String(form.get("name") || "");
-              if (
-                modal !== "删除" &&
-                (!name.trim() ||
-                  [".", ".."].includes(name) ||
-                  /[\\/]/.test(name))
-              )
-                throw Error("请输入不含路径分隔符的名称");
-              try {
-                if (modal === "新建文件夹")
-                  await api("createFolder", { location: child(loc, name) });
-                if (modal === "重命名")
-                  await api("renameFile", {
-                    location: child(loc, chosen[0]),
-                    name,
-                  });
-                if (modal === "删除")
-                  for (const n of chosen)
-                    await api("deleteFile", { location: child(loc, n) });
-                select([]);
-                open("");
-                notify(modal + "成功");
-              } finally {
-                refresh("files");
-              }
-            }}
-          >
-            {modal === "删除" ? (
-              <p>
-                永久删除「{chosen[0]}」
-                {chosen.length > 1 ? "等 " + chosen.length + " 项" : ""}
-                及其所有内容？此操作无法撤销。
-              </p>
-            ) : (
-              <label>
-                名称
-                <input
-                  required
-                  autoFocus
-                  name="name"
-                  defaultValue={modal === "重命名" ? chosen[0] : ""}
-                />
-              </label>
-            )}
-          </Action>
-        </Dialog>
+        modal && (
+          <FileDialog
+            modal={modal}
+            loc={loc}
+            sources={sources}
+            chosen={chosen}
+            entry={selection[0]}
+            total={total}
+            close={() => open("")}
+            clear={() => select([])}
+            notify={notify}
+          />
+        )
       )}
     </section>
   );
@@ -520,33 +622,27 @@ export function Files({
   sources: Source[];
   notify: Notify;
 }) {
-  const [left, setLeft] = useState(root("")),
-    [right, setRight] = useState(root(""));
-  const [nas, show] = useState(true),
-    [narrow, set] = useState(matchMedia("(max-width:760px)").matches);
-  useEffect(() => {
-    const q = matchMedia("(max-width:760px)"),
-      listener = () => set(q.matches);
-    q.addEventListener("change", listener);
-    return () => q.removeEventListener("change", listener);
-  }, []);
-  const current = (p: Place, local: boolean) =>
-    sources.some((s) => s.id === p.sourceId)
-      ? p
-      : root(sources.find((s) => !!s.path === local)!.id);
-  const a = current(left, true),
-    b = current(right, false);
+  const left = useDirectory(sources, true),
+    right = useDirectory(sources, false);
+  const nasFiles = useFiles(left.loc),
+    cloudFiles = useFiles(right.loc);
+  const [nas, show] = useState(true);
   const pane = (local: boolean) => (
     <Pane
-      key={JSON.stringify(local ? a : b)}
-      {...{ sources, notify, local }}
-      loc={local ? a : b}
-      opposite={local ? b : a}
-      change={local ? setLeft : setRight}
+      key={JSON.stringify((local ? left : right).loc)}
+      local={local}
+      directory={local ? left : right}
+      opposite={(local ? right : left).loc}
+      active={nas === local}
+      activate={() => show(local)}
+      sources={sources}
+      notify={notify}
+      files={local ? nasFiles : cloudFiles}
+      targetError={!(local ? cloudFiles : nasFiles).isSuccess}
     />
   );
-  return narrow ? (
-    <main className="compact">
+  return (
+    <main className="browser">
       <div className="tabs">
         <button aria-pressed={nas} onClick={() => show(true)}>
           NAS
@@ -555,15 +651,17 @@ export function Files({
           云盘
         </button>
       </div>
-      {pane(nas)}
-    </main>
-  ) : (
-    <main>
-      <PanelGroup direction="horizontal" autoSaveId="inlet-width">
-        <Panel minSize={32}>{pane(true)}</Panel>
-        <PanelResizeHandle className="divider" />
-        <Panel minSize={32}>{pane(false)}</Panel>
-      </PanelGroup>
+      <FileDrag>
+        <PanelGroup direction="horizontal" autoSaveId="inlet-width">
+          <Panel className={nas ? "shown" : "inactive"} minSize={32}>
+            {pane(true)}
+          </Panel>
+          <PanelResizeHandle className="divider" />
+          <Panel className={nas ? "inactive" : "shown"} minSize={32}>
+            {pane(false)}
+          </Panel>
+        </PanelGroup>
+      </FileDrag>
     </main>
   );
 }

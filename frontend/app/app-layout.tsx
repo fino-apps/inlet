@@ -2,7 +2,7 @@ import { ThemeToggle } from "./theme-toggle";
 import { useState, useEffect, useRef } from "react";
 
 import { Navigation } from "@/router";
-import { Settings2, ArrowDownUp, X } from "lucide-react";
+import { AlertCircle, Settings2, ArrowDownUp, X } from "lucide-react";
 import { refresh, useWorkspace, useJobs } from "./data";
 import { Setup, Settings } from "./settings";
 import { Files } from "./home-page";
@@ -20,10 +20,8 @@ export function App() {
     text: string;
     action?: { label: string; run: () => void };
   } | null>(null);
-  const notify = (
-    text: string,
-    action?: { label: string; run: () => void },
-  ) => setToast({ text, action });
+  const notify = (text: string, action?: { label: string; run: () => void }) =>
+    setToast({ text, action });
   const openActivity = () => {
     toggle(true);
     setToast(null);
@@ -32,6 +30,11 @@ export function App() {
     data?.sources.some((s) => s.path) && data.sources.some((s) => s.url);
   const transfers = jobs.data?.transfers ?? [],
     count = jobs.data?.activeCount ?? 0;
+  const hasIssues =
+    jobs.error ||
+    transfers.some((j) =>
+      ["failed", "conflict", "interrupted"].includes(j.status),
+    );
   const previous = useRef<string | null>(null);
   useEffect(() => {
     if (!jobs.data) return;
@@ -66,19 +69,14 @@ export function App() {
         <div className="tools">
           <button
             title="传输活动"
-            className={
-              jobs.error ||
-              transfers.some((j) =>
-                ["failed", "conflict", "interrupted"].includes(j.status),
-              )
-                ? "red"
-                : ""
-            }
+            aria-label={hasIssues ? "传输活动，有异常" : "传输活动"}
+            className={hasIssues ? "red" : ""}
             aria-expanded={activity}
             onClick={() => toggle(!activity)}
           >
             <ArrowDownUp className={count > 0 ? "pulse-transfer" : ""} />
             <span>传输</span>
+            {hasIssues && <AlertCircle />}
             {count > 0 && <b>{count}</b>}
           </button>
           <button title="设置" disabled={!data} onClick={() => configure(true)}>
@@ -128,7 +126,9 @@ export function App() {
         <aside aria-label="传输活动">
           <div className="line">
             <h2>传输活动</h2>
-            <small>关闭窗口后继续传输</small>
+            <small>
+              {count > 0 ? count + " 项进行中 · " : ""}关闭窗口后继续传输
+            </small>
             <button title="收起" onClick={() => toggle(false)}>
               <X />
             </button>

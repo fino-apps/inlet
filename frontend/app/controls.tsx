@@ -1,5 +1,5 @@
 import {
-  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -19,10 +19,16 @@ export function Dialog({
   drawer?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current!;
+    const trigger = document.activeElement;
     el.showModal();
-    return () => el.close();
+    el.querySelector<HTMLInputElement>("[data-initial-focus]")?.select();
+    return () => {
+      el.close();
+      if (trigger instanceof HTMLElement)
+        trigger.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <dialog
@@ -36,7 +42,7 @@ export function Dialog({
     >
       <div className="line">
         <h2>{title}</h2>
-        <button title="关闭" onClick={close}>
+        <button aria-label="关闭" title="关闭" onClick={close}>
           <X />
         </button>
       </div>
@@ -97,22 +103,44 @@ export function Crumbs({
   change: (p: Place) => void;
 }) {
   const parts = loc.path === "." ? [] : loc.path.split("/");
+  const go = (i: number) =>
+    change({ ...loc, path: parts.slice(0, i).join("/") || "." });
   return (
     <div className="crumbs" aria-label="当前路径">
-      {["根目录", ...parts].map((s, i) => (
-        <span key={i}>
-          {i > 0 && <ChevronRight />}
-          <button
-            type="button"
-            title={s}
-            onClick={() =>
-              change({ ...loc, path: parts.slice(0, i).join("/") || "." })
-            }
-          >
-            {s}
-          </button>
-        </span>
-      ))}
+      {["根目录", ...parts].map((s, i) =>
+        parts.length > 2 && i > 0 && i < parts.length ? (
+          i === 1 ? (
+            <span key="parents">
+              <ChevronRight />
+              <select
+                aria-label="上级路径"
+                value=""
+                onChange={(e) => go(Number(e.target.value))}
+              >
+                <option value="" disabled>
+                  …
+                </option>
+                {parts.slice(0, -1).map((part, k) => (
+                  <option key={k} value={k + 1}>
+                    {part}
+                  </option>
+                ))}
+              </select>
+            </span>
+          ) : null
+        ) : (
+          <span key={i}>
+            {i > 0 && <ChevronRight />}
+            <button
+              type="button"
+              title={i ? parts.slice(0, i).join("/") : s}
+              onClick={() => go(i)}
+            >
+              {s}
+            </button>
+          </span>
+        ),
+      )}
     </div>
   );
 }

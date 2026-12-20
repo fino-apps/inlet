@@ -85,7 +85,12 @@ function HistoryList({ jobs, notify }: { jobs: Job[] } & Notify) {
               <StatusIcon status={j.status} />
               {status[j.status]}
             </strong>
-            <small>{time(j)}</small>
+            <small>
+              {j.source.path === "."
+                ? j.sourceName
+                : j.source.path.split("/").at(-1)}{" "}
+              · {time(j)}
+            </small>
             {active(j) ? (
               <button
                 disabled={!!pending}
@@ -138,6 +143,7 @@ function HistoryList({ jobs, notify }: { jobs: Job[] } & Notify) {
                 )}
               </small>
               <progress
+                aria-label="当前文件传输进度"
                 max={Number(j.fileSize) || 1}
                 value={
                   Number(j.fileSize) ? Number(j.fileBytes || 0) : undefined
@@ -177,7 +183,9 @@ export function History({ taskId = "", notify }: { taskId?: string } & Notify) {
     : items;
   const hasFinished = jobs.some((j) => !active(j));
   const showBar =
-    pages.length > 1 || !!next || (!taskId && (hasFinished || pages.length > 1));
+    pages.length > 1 ||
+    !!next ||
+    (!taskId && (hasFinished || pages.length > 1));
   return (
     <>
       {showBar && (
