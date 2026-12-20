@@ -174,6 +174,11 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
         {local ? <HardDrive className="nas" /> : <Cloud className="cloud" />}
         <select
           aria-label={local ? "切换 NAS 目录" : "切换云盘"}
+          title={
+            sources.find((s) => s.id === loc.sourceId)
+              ? sourceLabel(sources.find((s) => s.id === loc.sourceId)!)
+              : undefined
+          }
           value={loc.sourceId}
           onChange={(e) => change(root(e.target.value))}
         >
