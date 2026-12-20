@@ -28,6 +28,7 @@ import {
   refresh,
   root,
   size,
+  shortSourceLabel,
   sourceLabel,
   useFiles,
   type Entry,
@@ -187,7 +188,7 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
             .filter((s) => !!s.path === local)
             .map((s) => (
               <option key={s.id} value={s.id}>
-                {sourceLabel(s)}
+                {shortSourceLabel(s)}
               </option>
             ))}
         </select>

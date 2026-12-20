@@ -7,6 +7,7 @@ import {
   root,
   child,
   label,
+  shortSourceLabel,
   sourceLabel,
   refresh,
   useFiles,
@@ -19,7 +20,7 @@ import {
 import { Dialog, Action, Crumbs, State, askMessage } from "./controls";
 
 import { History, status, time } from "./history";
-type Notify = { notify: (msg: string) => void };
+type Notify = { notify: (msg: string, action?: "activity") => void };
 function Picker({
   options,
   loc,
@@ -36,12 +37,17 @@ function Picker({
     <div className="picker">
       <select
         aria-label="数据源"
+        title={
+          options.find((s) => s.id === loc.sourceId)
+            ? sourceLabel(options.find((s) => s.id === loc.sourceId)!)
+            : undefined
+        }
         value={loc.sourceId}
         onChange={(e) => change(root(e.target.value))}
       >
         {options.map((s) => (
           <option key={s.id} value={s.id}>
-            {sourceLabel(s)}
+            {shortSourceLabel(s)}
           </option>
         ))}
       </select>
@@ -92,11 +98,12 @@ function Editor({
   sources,
   task,
   close,
+  notify,
 }: {
   sources: Source[];
   task?: Task;
   close: () => void;
-}) {
+} & Notify) {
   const roots = sources.filter((s) => s.path),
     clouds = sources.filter((s) => !s.path);
   const initial = !task || roots.some((s) => s.id === task.source.sourceId);
@@ -119,6 +126,7 @@ function Editor({
             target: upload ? cloud : nas,
           });
           await refresh("workspace");
+          notify(task ? "已保存同步任务" : "已创建同步任务");
           close();
         }}
       >
@@ -195,7 +203,7 @@ export function Tasks({
                     try {
                       await api("runTask", { id: t.id });
                       await refresh("jobs");
-                      notify("同步已加入传输");
+                      notify("同步已加入传输", "activity");
                     } catch (e) {
                       notify(askMessage(e));
                     } finally {
@@ -239,6 +247,7 @@ export function Tasks({
             sources={data.sources}
             task={editor === "new" ? undefined : editor}
             close={() => edit(undefined)}
+            notify={notify}
           />
         )}
         {remove && (
@@ -249,6 +258,7 @@ export function Tasks({
               submit={async () => {
                 await api("deleteTask", { id: remove.id });
                 await refresh("workspace");
+                notify("已删除同步任务");
                 setRemove(undefined);
               }}
             >

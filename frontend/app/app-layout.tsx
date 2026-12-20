@@ -112,7 +112,14 @@ export function App() {
             <Tasks
               data={data}
               jobs={jobs.data?.latestTasks ?? []}
-              notify={notify}
+              notify={(text, action) =>
+                notify(
+                  text,
+                  action === "activity"
+                    ? { label: "查看", run: openActivity }
+                    : undefined,
+                )
+              }
             />
           )}
         </>

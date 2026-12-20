@@ -10,6 +10,7 @@ import {
 import { useState } from "react";
 import {
   api,
+  shortSourceLabel,
   sourceLabel,
   permission,
   refresh,
@@ -216,7 +217,9 @@ export function Settings({
                   <div className="item" key={s.id}>
                     {local ? <HardDrive /> : <Cloud />}
                     <div>
-                      <strong>{sourceLabel(s)}</strong>
+                      <strong title={sourceLabel(s)}>
+                        {shortSourceLabel(s)}
+                      </strong>
                       <small>{s.path || s.url}</small>
                     </div>
                     {!local && (

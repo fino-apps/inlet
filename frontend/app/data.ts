@@ -98,15 +98,19 @@ export const useJobs = (before = "", taskId = "") =>
         ? 1000
         : 5000,
   });
-export const sourceLabel = (s: Source) =>
-  s.name +
-  (s.access === "read-only"
+const accessSuffix = (s: Source) =>
+  s.access === "read-only"
     ? " · 只读"
     : s.access === "denied"
       ? " · 无权访问"
       : s.access === "read-write"
         ? " · 可读写"
-        : "");
+        : "";
+export const sourceLabel = (s: Source) => s.name + accessSuffix(s);
+export const shortSourceLabel = (s: Source) => {
+  const base = s.path ? s.path.split("/").filter(Boolean).at(-1) || s.name : s.name;
+  return base + accessSuffix(s);
+};
 export const refresh = (key: string) =>
   cache.invalidateQueries({ queryKey: [key] });
 export const root = (sourceId: string): Place => ({ sourceId, path: "." });
