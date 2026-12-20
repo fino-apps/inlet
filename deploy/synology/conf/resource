@@ -1,0 +1,10 @@
+{
+  "systemd-user-unit": {},
+  "web-config": {
+    "nginx-static-config": {
+      "enable": [
+        { "type": "dsm", "relpath": "nginx/inlet.conf" }
+      ]
+    }
+  }
+}

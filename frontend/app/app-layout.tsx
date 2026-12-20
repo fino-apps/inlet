@@ -1,0 +1,124 @@
+import { ThemeToggle } from "./theme-toggle";
+import { useState, useEffect, useRef } from "react";
+
+import { Navigation } from "@/router";
+import { Settings2, ArrowDownUp, X } from "lucide-react";
+import { refresh, useWorkspace, useJobs } from "./data";
+import { Setup, Settings } from "./settings";
+import { Files } from "./home-page";
+import { Tasks } from "./tasks";
+import { History } from "./history";
+import { State } from "./controls";
+
+export function App() {
+  const { data, error, refetch } = useWorkspace(),
+    jobs = useJobs();
+  const [files, show] = useState(true),
+    [settings, configure] = useState(false),
+    [activity, toggle] = useState(false);
+  const [toast, notify] = useState("");
+  const ready =
+    data?.sources.some((s) => s.path) && data.sources.some((s) => s.url);
+  const transfers = jobs.data?.transfers ?? [],
+    count = jobs.data?.activeCount ?? 0;
+  const previous = useRef<string | null>(null);
+  useEffect(() => {
+    if (!jobs.data) return;
+    const id = jobs.data.completionId || "";
+    if (previous.current !== null && id && previous.current !== id) {
+      refresh("files");
+      if (
+        ["failed", "conflict", "interrupted"].includes(
+          jobs.data.completionStatus || "",
+        )
+      )
+        notify("传输未全部完成，请在「传输」中查看详情");
+    }
+    previous.current = id;
+  }, [jobs.data]);
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => notify(""), 3600);
+    return () => clearTimeout(id);
+  }, [toast]);
+  return (
+    <>
+      <header>
+        <div className="brand">
+          <img src="./icon_128.png" alt="" />
+          <strong>Inlet</strong>
+        </div>
+        <Navigation ready={ready} files={files} show={show} />
+        <div className="tools">
+          <button
+            title="传输活动"
+            className={
+              jobs.error ||
+              transfers.some((j) =>
+                ["failed", "conflict", "interrupted"].includes(j.status),
+              )
+                ? "red"
+                : ""
+            }
+            aria-expanded={activity}
+            onClick={() => toggle(!activity)}
+          >
+            <ArrowDownUp />
+            <span>传输</span>
+            {count > 0 && <b>{count}</b>}
+          </button>
+          <button title="设置" disabled={!data} onClick={() => configure(true)}>
+            <Settings2 />
+          </button>
+          <ThemeToggle />
+        </div>
+      </header>
+      {!data ? (
+        <main>
+          <State error={error} retry={refetch} />
+        </main>
+      ) : !ready ? (
+        <Setup data={data} />
+      ) : (
+        <>
+          <div className="workspace" hidden={!files}>
+            <Files sources={data.sources} notify={notify} />
+          </div>
+          {!files && (
+            <Tasks
+              data={data}
+              jobs={jobs.data?.latestTasks ?? []}
+              notify={notify}
+            />
+          )}
+        </>
+      )}
+      {activity && (
+        <aside aria-label="传输活动">
+          <div className="line">
+            <h2>传输活动</h2>
+            <small>关闭窗口后继续传输</small>
+            <button title="收起" onClick={() => toggle(false)}>
+              <X />
+            </button>
+          </div>
+          <div>
+            {jobs.error || jobs.isPending ? (
+              <State error={jobs.error} retry={jobs.refetch} />
+            ) : (
+              <History notify={notify} />
+            )}
+          </div>
+        </aside>
+      )}
+      {settings && data && (
+        <Settings data={data} close={() => configure(false)} />
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
+    </>
+  );
+}

@@ -61,3 +61,6 @@ npm-debug.log*
 # Local optional skills
 /skills/.optional/
 /skills/.skillhub-trash/
+/frontend/brand/public/
+/frontend/public/fino-*.png
+/backend/files/

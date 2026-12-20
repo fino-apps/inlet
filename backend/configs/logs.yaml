@@ -1,0 +1,15 @@
+logs:
+  level: debug # info
+  encode: console  # json
+  # output: file
+  # initFields:
+    # package: inlet.v1
+    # server: inlet-server
+    # version: 1.0.0
+  file:
+    path: ./logs/app.log
+    maxSize: 100
+    maxBackups: 10
+    maxAge: 28
+    encode: console  # json
+    # compress: false

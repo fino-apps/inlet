@@ -1,0 +1,8 @@
+server:
+  httpAddr: ":30101"
+  grpcAddr: ":30102"
+  debugAddr: ":30103"
+inletServer:
+  httpAddr: ":${INLET_SERVER_HTTP_PORT}"
+  grpcAddr: ":${INLET_SERVER_GRPC_PORT}"
+  debugAddr: ":${INLET_SERVER_DEBUG_PORT}"

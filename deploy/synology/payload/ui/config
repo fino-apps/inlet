@@ -1,0 +1,16 @@
+{
+  "InletWindow.js": {
+    "SYNO.SDS.App.Inlet.Instance": {
+      "type": "app",
+      "title": "Inlet",
+      "appWindow": "SYNO.SDS.App.Inlet.Window",
+      "icon": "icon_{0}.png",
+      "allUsers": false,
+      "allowMultiInstance": false,
+      "depend": ["SYNO.SDS.App.Inlet.Window"]
+    },
+    "SYNO.SDS.App.Inlet.Window": {
+      "type": "lib"
+    }
+  }
+}

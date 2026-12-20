@@ -1,0 +1,488 @@
+openapi: 3.0.3
+info:
+  title: InletService
+  version: 1.0.0
+paths:
+  /inlet/v1/connections/save:
+    post:
+      operationId: SaveConnection
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.SaveConnectionRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+  /inlet/v1/files/create:
+    post:
+      operationId: CreateFolder
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.CreateFolderRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+  /inlet/v1/files/delete:
+    post:
+      operationId: DeleteFile
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.DeleteFileRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+  /inlet/v1/files/list:
+    post:
+      operationId: ListFiles
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.ListFilesRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/inlet.v1.ListFilesResponse'
+  /inlet/v1/files/rename:
+    post:
+      operationId: RenameFile
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.RenameFileRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+  /inlet/v1/roots/save:
+    post:
+      operationId: SaveRoot
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.SaveRootRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+  /inlet/v1/sources/remove:
+    post:
+      operationId: RemoveSource
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.RemoveSourceRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+  /inlet/v1/tasks/delete:
+    post:
+      operationId: DeleteTask
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.DeleteTaskRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+  /inlet/v1/tasks/run:
+    post:
+      operationId: RunTask
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.RunTaskRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+  /inlet/v1/tasks/save:
+    post:
+      operationId: SaveTask
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.SaveTaskRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+  /inlet/v1/transfers:
+    get:
+      operationId: ListTransfers
+      parameters:
+        - name: before
+          in: query
+          schema:
+            type: string
+        - name: taskId
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            format: int32
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/inlet.v1.ListTransfersResponse'
+  /inlet/v1/transfers/add:
+    post:
+      operationId: EnqueueTransfer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.EnqueueTransferRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+  /inlet/v1/transfers/cancel:
+    post:
+      operationId: CancelTransfer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.CancelTransferRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+  /inlet/v1/transfers/clear:
+    post:
+      operationId: ClearTransfer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.ClearTransferRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+  /inlet/v1/transfers/retry:
+    post:
+      operationId: RetryTransfer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/inlet.v1.RetryTransferRequest'
+        required: true
+      responses:
+        "200":
+          description: OK
+  /inlet/v1/workspace:
+    get:
+      operationId: GetWorkspace
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/inlet.v1.WorkspaceView'
+components:
+  schemas:
+    inlet.v1.CancelTransferRequest:
+      title: inlet.v1.CancelTransferRequest
+      type: object
+      properties:
+        id:
+          type: string
+    inlet.v1.ClearTransferRequest:
+      title: inlet.v1.ClearTransferRequest
+      type: object
+      properties:
+        finished:
+          type: boolean
+        id:
+          type: string
+    inlet.v1.CreateFolderRequest:
+      title: inlet.v1.CreateFolderRequest
+      type: object
+      properties:
+        location:
+          $ref: '#/components/schemas/inlet.v1.Location'
+    inlet.v1.DeleteFileRequest:
+      title: inlet.v1.DeleteFileRequest
+      type: object
+      properties:
+        location:
+          $ref: '#/components/schemas/inlet.v1.Location'
+    inlet.v1.DeleteTaskRequest:
+      title: inlet.v1.DeleteTaskRequest
+      type: object
+      properties:
+        id:
+          type: string
+    inlet.v1.EnqueueTransferRequest:
+      title: inlet.v1.EnqueueTransferRequest
+      type: object
+      properties:
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/inlet.v1.Location'
+        target:
+          $ref: '#/components/schemas/inlet.v1.Location'
+    inlet.v1.FileView:
+      title: inlet.v1.FileView
+      type: object
+      properties:
+        directory:
+          type: boolean
+        modified:
+          type: string
+          format: int64
+        name:
+          type: string
+        size:
+          type: string
+          format: int64
+    inlet.v1.GetWorkspaceRequest:
+      title: inlet.v1.GetWorkspaceRequest
+      type: object
+    inlet.v1.ListFilesRequest:
+      title: inlet.v1.ListFilesRequest
+      type: object
+      properties:
+        location:
+          $ref: '#/components/schemas/inlet.v1.Location'
+    inlet.v1.ListFilesResponse:
+      title: inlet.v1.ListFilesResponse
+      type: object
+      properties:
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/inlet.v1.FileView'
+    inlet.v1.ListTransfersRequest:
+      title: inlet.v1.ListTransfersRequest
+      type: object
+      properties:
+        before:
+          type: string
+        limit:
+          type: integer
+          format: int32
+        taskId:
+          type: string
+    inlet.v1.ListTransfersResponse:
+      title: inlet.v1.ListTransfersResponse
+      type: object
+      properties:
+        activeCount:
+          type: integer
+          format: int32
+        completionId:
+          type: string
+        completionStatus:
+          type: string
+        latestTasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/inlet.v1.TransferView'
+        nextBefore:
+          type: string
+        running:
+          $ref: '#/components/schemas/inlet.v1.TransferView'
+        transfers:
+          type: array
+          items:
+            $ref: '#/components/schemas/inlet.v1.TransferView'
+    inlet.v1.Location:
+      title: inlet.v1.Location
+      description: Paths are relative to the selected source. The root is ".".
+      type: object
+      properties:
+        path:
+          type: string
+        sourceId:
+          type: string
+    inlet.v1.RemoveSourceRequest:
+      title: inlet.v1.RemoveSourceRequest
+      type: object
+      properties:
+        id:
+          type: string
+    inlet.v1.RenameFileRequest:
+      title: inlet.v1.RenameFileRequest
+      type: object
+      properties:
+        location:
+          $ref: '#/components/schemas/inlet.v1.Location'
+        name:
+          type: string
+    inlet.v1.RetryTransferRequest:
+      title: inlet.v1.RetryTransferRequest
+      type: object
+      properties:
+        id:
+          type: string
+    inlet.v1.RunTaskRequest:
+      title: inlet.v1.RunTaskRequest
+      type: object
+      properties:
+        id:
+          type: string
+    inlet.v1.SaveConnectionRequest:
+      title: inlet.v1.SaveConnectionRequest
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        password:
+          type: string
+        url:
+          type: string
+        username:
+          type: string
+    inlet.v1.SaveRootRequest:
+      title: inlet.v1.SaveRootRequest
+      type: object
+      properties:
+        path:
+          type: string
+    inlet.v1.SaveTaskRequest:
+      title: inlet.v1.SaveTaskRequest
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        source:
+          $ref: '#/components/schemas/inlet.v1.Location'
+        target:
+          $ref: '#/components/schemas/inlet.v1.Location'
+    inlet.v1.SourceView:
+      title: inlet.v1.SourceView
+      type: object
+      properties:
+        access:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        path:
+          type: string
+        url:
+          type: string
+        username:
+          type: string
+    inlet.v1.TaskView:
+      title: inlet.v1.TaskView
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        source:
+          $ref: '#/components/schemas/inlet.v1.Location'
+        target:
+          $ref: '#/components/schemas/inlet.v1.Location'
+    inlet.v1.TransferView:
+      title: inlet.v1.TransferView
+      type: object
+      properties:
+        bytes:
+          type: string
+          format: int64
+        conflicts:
+          type: integer
+          format: int32
+        copied:
+          type: integer
+          format: int32
+        current:
+          type: string
+        details:
+          type: array
+          items:
+            type: string
+        failed:
+          type: integer
+          format: int32
+        fileBytes:
+          type: string
+          format: int64
+        fileSize:
+          type: string
+          format: int64
+        id:
+          type: string
+        phase:
+          type: string
+        policy:
+          type: string
+        retryOf:
+          type: string
+        skipped:
+          type: integer
+          format: int32
+        source:
+          $ref: '#/components/schemas/inlet.v1.Location'
+        sourceName:
+          type: string
+        status:
+          type: string
+        target:
+          $ref: '#/components/schemas/inlet.v1.Location'
+        targetName:
+          type: string
+        taskId:
+          type: string
+        total:
+          type: string
+          format: int64
+        updated:
+          type: string
+          format: int64
+    inlet.v1.WorkspaceView:
+      title: inlet.v1.WorkspaceView
+      type: object
+      properties:
+        shares:
+          type: array
+          items:
+            type: string
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/inlet.v1.SourceView'
+        tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/inlet.v1.TaskView'

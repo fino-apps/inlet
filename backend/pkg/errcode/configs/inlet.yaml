@@ -1,0 +1,15 @@
+appCode: 1
+bizCode: 6
+errorCode:
+  - name: InletRequestValidationFailed
+    code: 601
+    message: 'invalid {field}: validation failed on {rule}'
+    description: request field validation failed before app processing
+    countInSLA: false
+    httpStatus: 400
+  - name: InletRequestMissing
+    code: 1001
+    message: 'request is required'
+    description: app handler received a nil request
+    countInSLA: false
+    httpStatus: 400

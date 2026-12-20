@@ -1,0 +1,14 @@
+sd:
+  mode: direct
+
+  # List each upstream gRPC service by its fully qualified protobuf name.
+  # direct:
+  #   example.v1.ExampleService:
+  #     urls:
+  #       - "example-server:${EXAMPLE_SERVER_GRPC_PORT}"
+
+  # For etcd discovery, set mode to etcd and configure the endpoint.
+  # url: "etcd:2379"
+  # etcd:
+  #   dialTimeout: 3
+  #   dialKeepAlive: 3

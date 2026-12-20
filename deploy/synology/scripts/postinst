@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+umask 077
+cd "${SYNOPKG_PKGVAR:?}"
+mkdir -p configs
+for config in "${SYNOPKG_PKGDEST:?}"/configs/*.yaml; do
+    name=${config##*/}
+    [ -e "configs/$name" ] || cp "$config" "configs/$name"
+done
+touch inlet.env
+chmod 600 inlet.env
+ensure_key() {
+    if ! grep -Eq "^[[:space:]]*$1[[:space:]]*=" "$2"; then
+        key=$(openssl rand -base64 32)
+        printf '\n%s=%s\n' "$1" "$key" >> "$2"
+    fi
+}
+ensure_key INLET_WEBDAV_CREDENTIAL_KEY inlet.env

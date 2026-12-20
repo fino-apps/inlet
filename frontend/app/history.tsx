@@ -1,0 +1,166 @@
+import { useState } from "react";
+import { RotateCcw, Trash2 } from "lucide-react";
+import { active, api, label, refresh, size, useJobs, type Job } from "./data";
+import { Action, Dialog, askMessage, State } from "./controls";
+const phases: Record<string, string> = {
+  scan: "扫描目录",
+  verify_local: "校验 NAS",
+  verify_remote: "校验云盘",
+  transfer: "传输文件",
+};
+export const status: Record<string, string> = {
+  running: "传输中",
+  queued: "等待中",
+  done: "已完成",
+  canceled: "已取消",
+  failed: "失败",
+  interrupted: "服务中断",
+  conflict: "同名冲突",
+};
+export const time = (j: Job) =>
+  new Date(Number(j.updated)).toLocaleString("zh-CN", {
+    dateStyle: "short",
+    timeStyle: "short",
+  });
+type Notify = { notify: (msg: string) => void };
+
+function HistoryList({ jobs, notify }: { jobs: Job[] } & Notify) {
+  const [pending, set] = useState("");
+  async function act(
+    id: string,
+    key: "cancelTransfer" | "retryTransfer" | "clearTransfer",
+  ) {
+    set(id);
+    try {
+      await api(key, { id });
+      await refresh("jobs");
+    } catch (e) {
+      notify(askMessage(e));
+    } finally {
+      set("");
+    }
+  }
+  if (!jobs.length) return <State text="暂无传输记录" />;
+  return (
+    <>
+      {jobs.map((j) => (
+        <article key={j.id}>
+          <div className="line">
+            <strong className={j.status}>{status[j.status]}</strong>
+            <small>{time(j)}</small>
+            {active(j) ? (
+              <button
+                disabled={!!pending}
+                onClick={() => act(j.id, "cancelTransfer")}
+              >
+                取消
+              </button>
+            ) : (
+              <>
+                {j.status !== "done" && (
+                  <button
+                    disabled={!!pending}
+                    onClick={() => act(j.id, "retryTransfer")}
+                  >
+                    <RotateCcw />
+                    重试
+                  </button>
+                )}
+                <button
+                  title="清理记录"
+                  disabled={!!pending}
+                  onClick={() => act(j.id, "clearTransfer")}
+                >
+                  <Trash2 />
+                </button>
+              </>
+            )}
+          </div>
+          <div>
+            {label(j.source, j.sourceName)} → {label(j.target, j.targetName)}
+          </div>
+          {j.status === "running" && (
+            <>
+              <small>
+                {phases[j.phase || "scan"]} · {j.current || "根目录"}{" "}
+                {Number(j.fileSize) > 0 && (
+                  <>
+                    {size(Number(j.fileBytes || 0))} /{" "}
+                    {size(Number(j.fileSize))}
+                  </>
+                )}
+              </small>
+              <progress
+                max={Number(j.fileSize) || 1}
+                value={
+                  Number(j.fileSize) ? Number(j.fileBytes || 0) : undefined
+                }
+              />
+            </>
+          )}
+          <small>
+            {j.retryOf && <span title={j.retryOf}>重试 · </span>}复制{" "}
+            {j.copied || 0}　跳过 {j.skipped || 0}　冲突 {j.conflicts || 0}
+            {"　"}失败 {j.failed || 0}
+          </small>
+          {!!j.details?.length && (
+            <details>
+              <summary>查看详情</summary>
+              {j.details.map((d, i) => (
+                <p key={i}>{d}</p>
+              ))}
+            </details>
+          )}
+        </article>
+      ))}
+    </>
+  );
+}
+
+export function History({ taskId = "", notify }: { taskId?: string } & Notify) {
+  const [pages, setPages] = useState([""]);
+  const [clear, setClear] = useState(false);
+  const { data, error, refetch } = useJobs(pages.at(-1), taskId);
+  if (error || !data) return <State error={error} retry={refetch} />;
+  const next = data.nextBefore;
+  const items = data.transfers ?? [];
+  const current = !taskId && pages.length === 1 ? data.running : undefined;
+  const jobs = current
+    ? [current, ...items.filter((j) => j.id !== current.id)]
+    : items;
+  return (
+    <>
+      <div className="line">
+        <small>第 {pages.length} 页</small>
+        {pages.length > 1 && (
+          <button onClick={() => setPages(pages.slice(0, -1))}>上一页</button>
+        )}
+        {next && (
+          <button onClick={() => setPages([...pages, next])}>下一页</button>
+        )}
+        {!taskId && (
+          <button onClick={() => setClear(true)}>清理已结束记录</button>
+        )}
+      </div>
+      <HistoryList jobs={jobs} notify={notify} />
+      {clear && (
+        <Dialog title="清理传输历史" close={() => setClear(false)}>
+          <Action
+            danger
+            text="确认清理"
+            submit={async () => {
+              await api("clearTransfer", { finished: true });
+              setPages([""]);
+              setClear(false);
+              await refresh("jobs");
+            }}
+          >
+            <p>
+              将移除全部已结束的传输与同步记录，包括失败和中断的重试入口。文件和活动任务会保留。
+            </p>
+          </Action>
+        </Dialog>
+      )}
+    </>
+  );
+}

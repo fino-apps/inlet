@@ -1,0 +1,10 @@
+[Unit]
+Description=Inlet
+
+[Service]
+WorkingDirectory=/var/packages/inlet/var
+Environment=INLET_DSM_WEB=/var/packages/inlet/target/web
+EnvironmentFile=/var/packages/inlet/var/inlet.env
+ExecStart=/var/packages/inlet/target/bin/inlet-server
+Restart=on-failure
+TimeoutStopSec=30

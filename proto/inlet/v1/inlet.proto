@@ -3,96 +3,204 @@ syntax = "proto3";
 package inlet.v1;
 
 import "fino/core/null.proto";
-import "fino/core/time.proto";
-import "fino/options.proto";
 import "google/api/annotations.proto";
-import "google/protobuf/field_mask.proto";
 
 option go_package = "github.com/fino-apps/inlet/go/inlet/v1;inlet";
 
-// 参考 CRUD；替换为业务 RPC 时一并清理 Resource 模型和 API 消息。
 service InletService {
-  rpc GetResource(GetResourceRequest) returns (GetResourceResponse) {
-    option (google.api.http) = {get: "/inlet/v1/resources/{resource_id}"};
+  rpc GetWorkspace(GetWorkspaceRequest) returns (WorkspaceView) {
+    option (google.api.http) = {get: "/inlet/v1/workspace"};
   }
-
-  rpc ListResources(ListResourcesRequest) returns (ListResourcesResponse) {
-    option (google.api.http) = {get: "/inlet/v1/resources"};
+  rpc SaveRoot(SaveRootRequest) returns (fino.core.Null) {
+    option (google.api.http) = {post: "/inlet/v1/roots/save" body: "*"};
   }
-
-  rpc CreateResource(CreateResourceRequest) returns (CreateResourceResponse) {
-    option (google.api.http) = {post: "/inlet/v1/resources" body: "resource"};
+  rpc SaveConnection(SaveConnectionRequest) returns (fino.core.Null) {
+    option (google.api.http) = {post: "/inlet/v1/connections/save" body: "*"};
   }
-
-  rpc UpdateResource(UpdateResourceRequest) returns (UpdateResourceResponse) {
-    option (google.api.http) = {patch: "/inlet/v1/resources/{resource_id}" body: "resource"};
+  rpc RemoveSource(RemoveSourceRequest) returns (fino.core.Null) {
+    option (google.api.http) = {post: "/inlet/v1/sources/remove" body: "*"};
   }
-
-  // 软删除资源。
-  rpc DeleteResource(DeleteResourceRequest) returns (fino.core.Null) {
-    option (google.api.http) = {delete: "/inlet/v1/resources/{resource_id}"};
+  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse) {
+    option (google.api.http) = {post: "/inlet/v1/files/list" body: "*"};
+  }
+  rpc CreateFolder(CreateFolderRequest) returns (fino.core.Null) {
+    option (google.api.http) = {post: "/inlet/v1/files/create" body: "*"};
+  }
+  rpc RenameFile(RenameFileRequest) returns (fino.core.Null) {
+    option (google.api.http) = {post: "/inlet/v1/files/rename" body: "*"};
+  }
+  rpc DeleteFile(DeleteFileRequest) returns (fino.core.Null) {
+    option (google.api.http) = {post: "/inlet/v1/files/delete" body: "*"};
+  }
+  rpc SaveTask(SaveTaskRequest) returns (fino.core.Null) {
+    option (google.api.http) = {post: "/inlet/v1/tasks/save" body: "*"};
+  }
+  rpc DeleteTask(DeleteTaskRequest) returns (fino.core.Null) {
+    option (google.api.http) = {post: "/inlet/v1/tasks/delete" body: "*"};
+  }
+  rpc RunTask(RunTaskRequest) returns (fino.core.Null) {
+    option (google.api.http) = {post: "/inlet/v1/tasks/run" body: "*"};
+  }
+  rpc EnqueueTransfer(EnqueueTransferRequest) returns (fino.core.Null) {
+    option (google.api.http) = {post: "/inlet/v1/transfers/add" body: "*"};
+  }
+  rpc ListTransfers(ListTransfersRequest) returns (ListTransfersResponse) {
+    option (google.api.http) = {get: "/inlet/v1/transfers"};
+  }
+  rpc CancelTransfer(CancelTransferRequest) returns (fino.core.Null) {
+    option (google.api.http) = {post: "/inlet/v1/transfers/cancel" body: "*"};
+  }
+  rpc RetryTransfer(RetryTransferRequest) returns (fino.core.Null) {
+    option (google.api.http) = {post: "/inlet/v1/transfers/retry" body: "*"};
+  }
+  rpc ClearTransfer(ClearTransferRequest) returns (fino.core.Null) {
+    option (google.api.http) = {post: "/inlet/v1/transfers/clear" body: "*"};
   }
 }
 
-message GetResourceRequest {
-  string resource_id = 1 [(fino.validate) = {required: true max: 36 uuid: true}];
+message GetWorkspaceRequest {}
+
+message SaveRootRequest {
+  string path = 1;
 }
 
-message GetResourceResponse {
-  ResourceView resource = 1;
-}
-
-message ResourceView {
+message SaveConnectionRequest {
   string id = 1;
-  string key = 2;
-  string name = 3;
-
-  fino.core.Timestamp create_time = 98;
-  fino.core.Timestamp update_time = 99;
+  string name = 2;
+  string url = 3;
+  string username = 4;
+  string password = 5;
 }
 
-message ListResourcesRequest {
-  int32 page_size = 90 [(fino.validate) = {omitempty: true min: 1 max: 100}];
-  string page_token = 91 [(fino.validate) = {omitempty: true max: 512}];
+message RemoveSourceRequest {
+  string id = 1;
 }
 
-message ListResourcesResponse {
-  repeated ResourceView resources = 1;
-
-  string next_page_token = 93;
+message ListFilesRequest {
+  Location location = 1;
 }
 
-message CreateResourceRequest {
-  ResourceInput resource = 1 [(fino.validate) = {required: true}];
+message CreateFolderRequest {
+  Location location = 1;
 }
 
-message CreateResourceResponse {
-  ResourceView resource = 1;
+message RenameFileRequest {
+  Location location = 1;
+  string name = 2;
 }
 
-message ResourceInput {
-  string key = 1 [(fino.validate) = {required: true max: 128}];
-  string name = 2 [(fino.validate) = {omitempty: true max: 128}];
+message DeleteFileRequest {
+  Location location = 1;
 }
 
-message UpdateResourceRequest {
-  string resource_id = 1 [(fino.validate) = {required: true max: 36 uuid: true}];
-  ResourcePatchInput resource = 2 [(fino.validate) = {required: true}];
-
-  // HTTP 使用 updateMask=key,name 指定字段，* 表示全部可写字段。
-  google.protobuf.FieldMask update_mask = 80 [(fino.validate) = {required: true}];
+message SaveTaskRequest {
+  string id = 1;
+  string name = 2;
+  Location source = 3;
+  Location target = 4;
 }
 
-message UpdateResourceResponse {
-  ResourceView resource = 1;
+message DeleteTaskRequest {
+  string id = 1;
 }
 
-message ResourcePatchInput {
-  // update_mask 包含 key 或为 * 时必填。
-  string key = 1 [(fino.validate) = {omitempty: true min: 1 max: 128}];
-  optional string name = 2 [(fino.validate) = {omitempty: true max: 128}];
+message RunTaskRequest {
+  string id = 1;
 }
 
-message DeleteResourceRequest {
-  string resource_id = 1 [(fino.validate) = {required: true max: 36 uuid: true}];
+message EnqueueTransferRequest {
+  repeated Location sources = 1;
+  Location target = 2;
+}
+
+message ListTransfersRequest {
+  string before = 1;
+  string task_id = 2;
+  int32 limit = 3;
+}
+
+message CancelTransferRequest {
+  string id = 1;
+}
+
+message RetryTransferRequest {
+  string id = 1;
+}
+
+message ClearTransferRequest {
+  string id = 1;
+  bool finished = 2;
+}
+
+message WorkspaceView {
+  repeated string shares = 1;
+  repeated SourceView sources = 2;
+  repeated TaskView tasks = 3;
+}
+
+message SourceView {
+  string id = 1;
+  string name = 2;
+  string path = 3;
+  string url = 4;
+  string username = 5;
+  string access = 6;
+}
+
+// Paths are relative to the selected source. The root is ".".
+message Location {
+  string source_id = 1;
+  string path = 2;
+}
+
+message ListFilesResponse {
+  repeated FileView files = 1;
+}
+
+message FileView {
+  string name = 1;
+  bool directory = 2;
+  int64 size = 3;
+  int64 modified = 4;
+}
+
+message TaskView {
+  string id = 1;
+  string name = 2;
+  Location source = 3;
+  Location target = 4;
+}
+
+message ListTransfersResponse {
+  repeated TransferView transfers = 1;
+  string next_before = 2;
+  int32 active_count = 3;
+  TransferView running = 4;
+  repeated TransferView latest_tasks = 5;
+  string completion_id = 6;
+  string completion_status = 7;
+}
+
+message TransferView {
+  string id = 1;
+  string task_id = 2;
+  Location source = 3;
+  Location target = 4;
+  string status = 5;
+  int64 updated = 6;
+  int64 bytes = 7;
+  int64 total = 8;
+  int32 copied = 9;
+  int32 skipped = 10;
+  int32 conflicts = 11;
+  int32 failed = 12;
+  repeated string details = 13;
+  string current = 14;
+  string source_name = 15;
+  string target_name = 16;
+  string policy = 17;
+  string retry_of = 18;
+  string phase = 19;
+  int64 file_size = 20;
+  int64 file_bytes = 21;
 }

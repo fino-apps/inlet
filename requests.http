@@ -1,49 +1,43 @@
-@baseUrl = http://127.0.0.1:31101
-@resources = {{baseUrl}}/inlet/v1/resources
+@base = http://127.0.0.1:32197/inlet/v1
 
-### 创建第一条资源
-# @name createResource
-POST {{resources}}
+### 查看可添加目录、已配置的数据源和同步任务
+# @name workspace
+GET {{base}}/workspace
+
+### 添加本地开发目录
+POST {{base}}/roots/save
 Content-Type: application/json
 
-{"key":"first","name":"first resource"}
+{"path":"{{workspace.response.body.$.shares[0]}}"}
 
-### 创建第二条资源
-POST {{resources}}
+### 获取最新数据源 ID
+# @name configured
+GET {{base}}/workspace
+
+### 列出第一个数据源的根目录
+POST {{base}}/files/list
 Content-Type: application/json
 
-{"key":"second","name":"second resource"}
+{"location":{"sourceId":"{{configured.response.body.$.sources[0].id}}","path":"."}}
 
-### 查询第一条资源
-GET {{resources}}/{{createResource.response.body.$.resource.id}}
+### 传输与同步运行记录
+GET {{base}}/transfers
 
-### 列表第一页
-# @name firstPage
-GET {{resources}}?pageSize=1
+### 按游标读取历史，下一页使用响应中的 nextBefore
+# @name history
+GET {{base}}/transfers?limit=50
 
-### 列表下一页
-GET {{resources}}?pageSize=1&pageToken={{firstPage.response.body.$.nextPageToken}}
+###
+GET {{base}}/transfers?limit=50&before={{history.response.body.$.nextBefore}}
 
-### 局部更新
-PATCH {{resources}}/{{createResource.response.body.$.resource.id}}?updateMask=name
+### 一次提交整批文件，请先替换为工作区中的数据源 ID 和实际路径
+POST {{base}}/transfers/add
 Content-Type: application/json
 
-{"name":"updated resource"}
-
-### 缺少 key，预期 400
-POST {{resources}}
-Content-Type: application/json
-
-{"name":"missing key"}
-
-### 删除第一条资源
-DELETE {{resources}}/{{createResource.response.body.$.resource.id}}
-
-### 查询已删除的资源，预期 404
-GET {{resources}}/{{createResource.response.body.$.resource.id}}
-
-### 使用已占用的 key，预期 409
-POST {{resources}}
-Content-Type: application/json
-
-{"key":"first"}
+{
+  "sources": [
+    {"sourceId":"nas:/volume1/photos","path":"a.jpg"},
+    {"sourceId":"nas:/volume1/photos","path":"b.jpg"}
+  ],
+  "target":{"sourceId":"replace-with-cloud-id","path":"."}
+}
