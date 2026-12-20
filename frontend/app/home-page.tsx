@@ -51,13 +51,14 @@ const fileIcon = (e: Entry) =>
           ? FileText
           : File;
 
+type Notify = (message: string, action?: "activity") => void;
 type PaneProps = {
   local: boolean;
   loc: Place;
   change: (p: Place) => void;
   sources: Source[];
   opposite: Place;
-  notify: (message: string) => void;
+  notify: Notify;
 };
 function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
   const files = useFiles(loc);
@@ -119,7 +120,7 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
     send(true);
     try {
       await api("enqueueTransfer", { sources: items, target });
-      notify(items.length + " 项已加入传输");
+      notify(items.length + " 项已加入传输", "activity");
       select([]);
     } catch (e) {
       notify(askMessage(e));
@@ -264,7 +265,22 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
             {local && <small>{permission}</small>}
           </>
         ) : !list.length ? (
-          <State text={match ? "没有匹配的文件" : "此目录为空"} />
+          <div className="state" role="status">
+            <span>{match ? "没有匹配的文件" : "此目录为空"}</span>
+            {match && (
+              <button
+                className="outline"
+                type="button"
+                onClick={() => {
+                  filter("");
+                  select([]);
+                  anchor.current = -1;
+                }}
+              >
+                清空搜索
+              </button>
+            )}
+          </div>
         ) : (
           <div
             style={rows.style}
@@ -303,6 +319,12 @@ function Pane({ local, loc, change, sources, opposite, notify }: PaneProps) {
                   onDoubleClick={() => f.directory && change(place)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && f.directory) change(place);
+                    if (e.key === "Backspace" && loc.path !== ".") {
+                      e.preventDefault();
+                      const parent =
+                        loc.path.split("/").slice(0, -1).join("/") || ".";
+                      change({ ...loc, path: parent });
+                    }
                     if (e.key === "Escape") select([]);
                     if (e.key === " ") {
                       e.preventDefault();
@@ -482,7 +504,7 @@ export function Files({
   notify,
 }: {
   sources: Source[];
-  notify: (s: string) => void;
+  notify: Notify;
 }) {
   const [left, setLeft] = useState(root("")),
     [right, setRight] = useState(root(""));

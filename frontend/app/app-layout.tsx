@@ -16,7 +16,18 @@ export function App() {
   const [files, show] = useState(true),
     [settings, configure] = useState(false),
     [activity, toggle] = useState(false);
-  const [toast, notify] = useState("");
+  const [toast, setToast] = useState<{
+    text: string;
+    action?: { label: string; run: () => void };
+  } | null>(null);
+  const notify = (
+    text: string,
+    action?: { label: string; run: () => void },
+  ) => setToast({ text, action });
+  const openActivity = () => {
+    toggle(true);
+    setToast(null);
+  };
   const ready =
     data?.sources.some((s) => s.path) && data.sources.some((s) => s.url);
   const transfers = jobs.data?.transfers ?? [],
@@ -32,13 +43,16 @@ export function App() {
           jobs.data.completionStatus || "",
         )
       )
-        notify("传输未全部完成，请在「传输」中查看详情");
+        notify("传输未全部完成，请在「传输」中查看详情", {
+          label: "查看",
+          run: openActivity,
+        });
     }
     previous.current = id;
   }, [jobs.data]);
   useEffect(() => {
     if (!toast) return;
-    const id = setTimeout(() => notify(""), 3600);
+    const id = setTimeout(() => setToast(null), toast.action ? 5200 : 3600);
     return () => clearTimeout(id);
   }, [toast]);
   return (
@@ -82,7 +96,17 @@ export function App() {
       ) : (
         <>
           <div className="workspace" hidden={!files}>
-            <Files sources={data.sources} notify={notify} />
+            <Files
+              sources={data.sources}
+              notify={(text, action) =>
+                notify(
+                  text,
+                  action === "activity"
+                    ? { label: "查看", run: openActivity }
+                    : undefined,
+                )
+              }
+            />
           </div>
           {!files && (
             <Tasks
@@ -116,7 +140,12 @@ export function App() {
       )}
       {toast && (
         <div className="toast" role="status">
-          {toast}
+          <span>{toast.text}</span>
+          {toast.action && (
+            <button type="button" onClick={toast.action.run}>
+              {toast.action.label}
+            </button>
+          )}
         </div>
       )}
     </>

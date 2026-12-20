@@ -34,6 +34,9 @@ function HistoryList({ jobs, notify }: { jobs: Job[] } & Notify) {
     try {
       await api(key, { id });
       await refresh("jobs");
+      if (key === "cancelTransfer") notify("已请求取消传输");
+      if (key === "retryTransfer") notify("已重新加入传输队列");
+      if (key === "clearTransfer") notify("已清理记录");
     } catch (e) {
       notify(askMessage(e));
     } finally {
@@ -128,20 +131,27 @@ export function History({ taskId = "", notify }: { taskId?: string } & Notify) {
   const jobs = current
     ? [current, ...items.filter((j) => j.id !== current.id)]
     : items;
+  const hasFinished = jobs.some((j) => !active(j));
+  const showBar =
+    pages.length > 1 || !!next || (!taskId && (hasFinished || pages.length > 1));
   return (
     <>
-      <div className="line">
-        <small>第 {pages.length} 页</small>
-        {pages.length > 1 && (
-          <button onClick={() => setPages(pages.slice(0, -1))}>上一页</button>
-        )}
-        {next && (
-          <button onClick={() => setPages([...pages, next])}>下一页</button>
-        )}
-        {!taskId && (
-          <button onClick={() => setClear(true)}>清理已结束记录</button>
-        )}
-      </div>
+      {showBar && (
+        <div className="line">
+          <span>
+            {pages.length > 1 || !!next ? `第 ${pages.length} 页` : ""}
+          </span>
+          {pages.length > 1 && (
+            <button onClick={() => setPages(pages.slice(0, -1))}>上一页</button>
+          )}
+          {next && (
+            <button onClick={() => setPages([...pages, next])}>下一页</button>
+          )}
+          {!taskId && hasFinished && (
+            <button onClick={() => setClear(true)}>清理已结束记录</button>
+          )}
+        </div>
+      )}
       <HistoryList jobs={jobs} notify={notify} />
       {clear && (
         <Dialog title="清理传输历史" close={() => setClear(false)}>
