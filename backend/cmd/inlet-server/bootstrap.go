@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/fino-apps/inlet/backend/infra/nacos"
@@ -18,16 +19,54 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
+const (
+	dsmPackageDir = "/var/packages/inlet"
+	dsmWebDir     = "/var/packages/inlet/target/web"
+)
+
 func loadConfig() (string, error) {
 	if err := nacos.LoadServiceConfig("inlet-server"); err != nil {
 		return "", err
 	}
-	return os.Getenv("INLET_DSM_WEB"), logs.NewConfig()
+	web, err := detectDSMWeb()
+	if err != nil {
+		return "", err
+	}
+	return web, logs.NewConfig()
+}
+
+func detectDSMWeb() (string, error) {
+	if _, err := os.Stat(dsmPackageDir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+
+	info, err := os.Stat(dsmWebDir)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("DSM web directory not found: " + dsmWebDir)
+	}
+	return dsmWebDir, nil
 }
 
 // Keep the generated HTTP transport behind DSM auth without a second listener.
 func serve(ctx context.Context, web string) error {
-	workspace, err := service.Open(ctx, "workspace.db", os.Getenv("INLET_WEBDAV_CREDENTIAL_KEY"))
+	var localRoot string
+	addr := "127.0.0.1:8082"
+	if web == "" {
+		addr = "127.0.0.1:32197"
+		var err error
+		localRoot, err = filepath.Abs("files")
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(localRoot, 0o755); err != nil {
+			return err
+		}
+	}
+
+	workspace, err := service.Open(ctx, "workspace.db", os.Getenv("INLET_WEBDAV_CREDENTIAL_KEY"), localRoot)
 	if err != nil {
 		return err
 	}
@@ -37,12 +76,8 @@ func serve(ctx context.Context, web string) error {
 	api := app.NewService(app.ServiceDeps{Workspace: workspace})
 	endpoints := middleware.WrapEndpoints(endpoint.NewEndpoints(api), middleware.DefaultOptions(tracer))
 	handler := transport.NewHandler(endpoints, tracer, metrics.Disabled().HTTPMiddleware)
-	addr := "127.0.0.1:32197"
 	if web != "" {
-		addr = "127.0.0.1:8082"
 		handler = workbench(authorize, handler, http.FileServer(http.Dir(web)))
-	} else if os.Getenv("INLET_LOCAL_ROOT") == "" {
-		return errors.New("set INLET_DSM_WEB or INLET_LOCAL_ROOT")
 	}
 
 	server := &http.Server{

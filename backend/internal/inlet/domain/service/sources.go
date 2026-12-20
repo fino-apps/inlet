@@ -19,9 +19,9 @@ import (
 
 var volume = regexp.MustCompile("^/volume[0-9]+$")
 
-func shares() []string {
-	if root := os.Getenv("INLET_LOCAL_ROOT"); root != "" {
-		resolved, err := filepath.EvalSymlinks(root)
+func (w *Workspace) shares() []string {
+	if w.localRoot != "" {
+		resolved, err := filepath.EvalSymlinks(w.localRoot)
 		if err != nil || !filepath.IsAbs(resolved) {
 			return nil
 		}
@@ -44,7 +44,7 @@ func shares() []string {
 }
 
 func (w *Workspace) Overview() (*pb.WorkspaceView, error) {
-	view := &pb.WorkspaceView{Shares: shares()}
+	view := &pb.WorkspaceView{Shares: w.shares()}
 	err := w.db.View(func(tx *bolt.Tx) error {
 		var err error
 		view.Sources, err = records[pb.SourceView](tx, "sources")
@@ -63,7 +63,7 @@ func (w *Workspace) Overview() (*pb.WorkspaceView, error) {
 }
 
 func (w *Workspace) AddRoot(dir string) error {
-	if !slices.Contains(shares(), dir) || nas.Access(dir) == "denied" {
+	if !slices.Contains(w.shares(), dir) || nas.Access(dir) == "denied" {
 		return denied
 	}
 

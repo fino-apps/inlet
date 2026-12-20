@@ -20,10 +20,9 @@ import (
 func TestBatchAndHistory(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	check(t, err)
-	t.Setenv("INLET_LOCAL_ROOT", dir)
 	ctx, stop := context.WithCancel(t.Context())
 	stop()
-	w, err := Open(ctx, filepath.Join(t.TempDir(), "history.db"), base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	w, err := Open(ctx, filepath.Join(t.TempDir(), "history.db"), base64.StdEncoding.EncodeToString(make([]byte, 32)), dir)
 	check(t, err)
 	defer w.Close()
 	<-w.done
@@ -87,12 +86,11 @@ func TestBatchAndHistory(t *testing.T) {
 		t.Fatal("cleared active jobs")
 	}
 
-	t.Setenv("INLET_HISTORY_DAYS", "7")
 	check(t, w.db.Update(func(tx *bolt.Tx) error {
 		expired := &pb.TransferView{
 			Id:      "expired",
 			Status:  "done",
-			Updated: time.Now().AddDate(0, 0, -8).UnixMilli(),
+			Updated: time.Now().AddDate(0, 0, -(historyRetentionDays + 1)).UnixMilli(),
 			TaskId:  "task",
 		}
 		if err := put(tx, "jobs", expired.Id, expired); err != nil {

@@ -23,19 +23,20 @@ var (
 )
 
 type Workspace struct {
-	db      *bolt.DB
-	vault   cipher.AEAD
-	wake    chan struct{}
-	stop    context.CancelFunc
-	done    chan struct{}
-	failure chan error
-	mu      sync.Mutex
-	current *pb.TransferView
-	bytes   *atomic.Int64
-	cancel  context.CancelFunc
+	db        *bolt.DB
+	vault     cipher.AEAD
+	localRoot string
+	wake      chan struct{}
+	stop      context.CancelFunc
+	done      chan struct{}
+	failure   chan error
+	mu        sync.Mutex
+	current   *pb.TransferView
+	bytes     *atomic.Int64
+	cancel    context.CancelFunc
 }
 
-func Open(ctx context.Context, file, encoded string) (*Workspace, error) {
+func Open(ctx context.Context, file, encoded, localRoot string) (*Workspace, error) {
 	key, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil || len(key) != 32 {
 		return nil, errors.New("INLET_WEBDAV_CREDENTIAL_KEY must encode 32 bytes")
@@ -80,12 +81,13 @@ func Open(ctx context.Context, file, encoded string) (*Workspace, error) {
 
 	ctx, stop := context.WithCancel(ctx)
 	w := &Workspace{
-		db:      db,
-		vault:   vault,
-		wake:    make(chan struct{}, 1),
-		stop:    stop,
-		done:    make(chan struct{}),
-		failure: make(chan error, 1),
+		db:        db,
+		vault:     vault,
+		localRoot: localRoot,
+		wake:      make(chan struct{}, 1),
+		stop:      stop,
+		done:      make(chan struct{}),
+		failure:   make(chan error, 1),
 	}
 	go w.worker(ctx)
 	return w, nil

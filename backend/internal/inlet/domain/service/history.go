@@ -2,16 +2,15 @@ package service
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
-	"os"
-	"strconv"
 	"time"
 
 	pb "github.com/fino-apps/inlet/go/inlet/v1"
 	bolt "go.etcd.io/bbolt"
 	"google.golang.org/protobuf/proto"
 )
+
+const historyRetentionDays = 30
 
 // Indexes share the job transaction. Only active records are copied into the worker queue.
 func initHistory(tx *bolt.Tx) error {
@@ -69,15 +68,7 @@ func saveJob(tx *bolt.Tx, j *pb.TransferView) error {
 }
 
 func prune(tx *bolt.Tx, all bool) error {
-	days := 30
-	if raw := os.Getenv("INLET_HISTORY_DAYS"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > 36500 {
-			return errors.New("INLET_HISTORY_DAYS 应为 1 至 36500 的整数")
-		}
-		days = n
-	}
-	cutoff := []byte(fmt.Sprintf("%020d:", time.Now().AddDate(0, 0, -days).UnixMilli()))
+	cutoff := []byte(fmt.Sprintf("%020d:", time.Now().AddDate(0, 0, -historyRetentionDays).UnixMilli()))
 	bucket := tx.Bucket([]byte("finished"))
 	for {
 		k, id := bucket.Cursor().First()

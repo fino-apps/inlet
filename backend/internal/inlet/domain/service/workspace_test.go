@@ -48,7 +48,6 @@ func TestWorkspace(t *testing.T) {
 	local, remote := t.TempDir(), t.TempDir()
 	local, resolveErr := filepath.EvalSymlinks(local)
 	check(t, resolveErr)
-	t.Setenv("INLET_LOCAL_ROOT", local)
 	db := filepath.Join(t.TempDir(), "state.db")
 	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
 	ctx := t.Context()
@@ -69,7 +68,7 @@ func TestWorkspace(t *testing.T) {
 	}))
 	defer server.Close()
 
-	w, err := Open(ctx, db, key)
+	w, err := Open(ctx, db, key, local)
 	check(t, err)
 	defer func() { w.Close() }()
 	check(t, w.AddRoot(local))
@@ -162,7 +161,7 @@ func TestWorkspace(t *testing.T) {
 	check(t, w.Retry(j.Id))
 	waitJob(t, w, "running")
 	check(t, w.Close())
-	w, err = Open(ctx, db, key)
+	w, err = Open(ctx, db, key, local)
 	check(t, err)
 	waitJob(t, w, "interrupted")
 	_, err = w.Files(ctx, cloud)
@@ -173,7 +172,7 @@ func TestWorkspace(t *testing.T) {
 func TestCrashRecovery(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "queue.db")
 	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
-	w, err := Open(t.Context(), db, key)
+	w, err := Open(t.Context(), db, key, "")
 	check(t, err)
 	check(t, w.db.Update(func(tx *bolt.Tx) error {
 		return saveJob(tx, &pb.TransferView{
@@ -182,7 +181,7 @@ func TestCrashRecovery(t *testing.T) {
 		})
 	}))
 	check(t, w.Close())
-	w, err = Open(t.Context(), db, key)
+	w, err = Open(t.Context(), db, key, "")
 	check(t, err)
 	defer w.Close()
 	waitJob(t, w, "interrupted")
