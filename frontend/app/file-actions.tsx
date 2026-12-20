@@ -110,9 +110,9 @@ export function FileActions({
   const verb = local ? "复制到云盘" : "复制到 NAS";
   const action = (
     <>
-      {sending ? <LoaderCircle className="spin" /> : !local && <ArrowLeft />}
+      {sending ? <LoaderCircle className="spin" /> : local && <ArrowLeft />}
       {verb}
-      {local && !sending && <ArrowRight />}
+      {!local && !sending && <ArrowRight />}
     </>
   );
   return (

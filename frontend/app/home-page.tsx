@@ -8,7 +8,14 @@ import {
   type MenuPoint,
 } from "./file-actions";
 import { useRows } from "./virtual";
-import { useMemo, useEffect, useRef, useState } from "react";
+import {
+  useMemo,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import {
   HardDrive,
@@ -57,6 +64,32 @@ const columns = {
   modified: "修改时间",
 };
 type Column = keyof typeof columns;
+type ResizableColumn = Exclude<Column, "name">;
+const colWidthsKey = "inlet-col-widths";
+const defaultColWidths: Record<ResizableColumn, number> = {
+  size: 96,
+  type: 104,
+  modified: 128,
+};
+const minColWidth = 64;
+const maxColWidth = 220;
+function clampColWidth(v: number) {
+  return Math.min(maxColWidth, Math.max(minColWidth, Math.round(v)));
+}
+function loadColWidths(): Record<ResizableColumn, number> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(colWidthsKey) || "{}");
+    return {
+      size: clampColWidth(Number(raw.size) || defaultColWidths.size),
+      type: clampColWidth(Number(raw.type) || defaultColWidths.type),
+      modified: clampColWidth(
+        Number(raw.modified) || defaultColWidths.modified,
+      ),
+    };
+  } catch {
+    return { ...defaultColWidths };
+  }
+}
 function fileType(f: Entry) {
   if (f.directory) return "文件夹";
   const dot = f.name.lastIndexOf(".");
@@ -76,6 +109,7 @@ function fileIcon(f: Entry) {
 }
 
 type Notify = (message: string, action?: "activity") => void;
+type ColWidths = Record<ResizableColumn, number>;
 type PaneProps = {
   local: boolean;
   directory: ReturnType<typeof useDirectory>;
@@ -86,6 +120,8 @@ type PaneProps = {
   activate: () => void;
   files: ReturnType<typeof useFiles>;
   targetError: boolean;
+  colWidths: ColWidths;
+  setColWidths: (update: (prev: ColWidths) => ColWidths) => void;
 };
 function Pane({
   local,
@@ -97,6 +133,8 @@ function Pane({
   activate,
   files,
   targetError,
+  colWidths,
+  setColWidths,
 }: PaneProps) {
   const { loc, change, back, forward } = directory;
   const source = sources.find((s) => s.id === loc.sourceId)!;
@@ -113,6 +151,38 @@ function Pane({
   const [query, filter] = useState(""),
     [sort, order] = useState<Column>("name"),
     [desc, reverse] = useState(false);
+  const resizeCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => resizeCleanup.current?.(), []);
+  function startResize(
+    col: ResizableColumn,
+    invert: boolean,
+    e: ReactPointerEvent<HTMLSpanElement>,
+  ) {
+    e.preventDefault();
+    e.stopPropagation();
+    resizeCleanup.current?.();
+    const startX = e.clientX;
+    const startWidth = colWidths[col];
+    document.body.classList.add("resizing-cols");
+    const onMove = (ev: PointerEvent) => {
+      const delta = (ev.clientX - startX) * (invert ? -1 : 1);
+      setColWidths((prev) => ({
+        ...prev,
+        [col]: clampColWidth(startWidth + delta),
+      }));
+    };
+    const cleanup = () => {
+      document.body.classList.remove("resizing-cols");
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      if (resizeCleanup.current === cleanup) resizeCleanup.current = null;
+    };
+    resizeCleanup.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+  }
   const [selected, select] = useState<string[]>([]),
     anchor = useRef(-1);
   const [modal, open] = useState(""),
@@ -236,6 +306,13 @@ function Pane({
       className={"pane " + (isOver ? "drop" : "")}
       aria-label={local ? "NAS" : "云盘"}
       data-active={active}
+      style={
+        {
+          "--col-size": colWidths.size + "px",
+          "--col-type": colWidths.type + "px",
+          "--col-modified": colWidths.modified + "px",
+        } as CSSProperties
+      }
       onFocusCapture={activate}
       onPointerDownCapture={activate}
       onKeyDown={(e) => {
@@ -371,30 +448,47 @@ function Pane({
         {(Object.keys(columns) as Column[]).map((k) => {
           const isSorted = sort === k;
           const isDesc = isSorted ? desc : k === "size" || k === "modified";
+          const targetCol: ResizableColumn = k === "name" ? "size" : k;
+          const invert = k === "name";
           return (
-            <button
-              key={k}
-              data-sorted={isSorted}
-              aria-label={columns[k] + "排序"}
-              onClick={() => {
-                if (isSorted) {
-                  reverse(!desc);
-                } else {
-                  order(k);
-                  reverse(k === "size" || k === "modified");
-                }
-                anchor.current = -1;
-              }}
-            >
-              <span>{columns[k]}</span>
-              <svg
-                className={"sort-arrow" + (isDesc ? " desc" : "")}
-                viewBox="0 0 10 6"
-                aria-hidden="true"
+            <div className="head-cell" key={k}>
+              <button
+                data-sorted={isSorted}
+                aria-label={columns[k] + "排序"}
+                onClick={() => {
+                  if (isSorted) {
+                    reverse(!desc);
+                  } else {
+                    order(k);
+                    reverse(k === "size" || k === "modified");
+                  }
+                  anchor.current = -1;
+                }}
               >
-                <path d="M5 0L10 6H0L5 0Z" fill="currentColor" />
-              </svg>
-            </button>
+                <span>{columns[k]}</span>
+                <svg
+                  className={"sort-arrow" + (isDesc ? " desc" : "")}
+                  viewBox="0 0 10 6"
+                  aria-hidden="true"
+                >
+                  <path d="M5 0L10 6H0L5 0Z" fill="currentColor" />
+                </svg>
+              </button>
+              <span
+                className="col-resizer"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={"调整" + columns[targetCol] + "列宽"}
+                title="拖动调整列宽，双击恢复默认"
+                onPointerDown={(e) => startResize(targetCol, invert, e)}
+                onDoubleClick={() =>
+                  setColWidths((prev) => ({
+                    ...prev,
+                    [targetCol]: defaultColWidths[targetCol],
+                  }))
+                }
+              />
+            </div>
           );
         })}
         <span />
@@ -659,7 +753,15 @@ export function Files({
     right = useDirectory(sources, false);
   const nasFiles = useFiles(left.loc),
     cloudFiles = useFiles(right.loc);
-  const [nas, show] = useState(true);
+  const [nas, show] = useState(false);
+  const [colWidths, setColWidths] = useState(loadColWidths);
+  useEffect(() => {
+    try {
+      localStorage.setItem(colWidthsKey, JSON.stringify(colWidths));
+    } catch {
+      // Ignore storage errors in restricted contexts.
+    }
+  }, [colWidths]);
   const pane = (local: boolean) => (
     <Pane
       key={JSON.stringify((local ? left : right).loc)}
@@ -672,26 +774,28 @@ export function Files({
       notify={notify}
       files={local ? nasFiles : cloudFiles}
       targetError={!(local ? cloudFiles : nasFiles).isSuccess}
+      colWidths={colWidths}
+      setColWidths={setColWidths}
     />
   );
   return (
     <main className="browser">
       <div className="tabs">
-        <button aria-pressed={nas} onClick={() => show(true)}>
-          NAS
-        </button>
         <button aria-pressed={!nas} onClick={() => show(false)}>
           云盘
+        </button>
+        <button aria-pressed={nas} onClick={() => show(true)}>
+          NAS
         </button>
       </div>
       <FileDrag>
         <PanelGroup direction="horizontal" autoSaveId="inlet-width">
-          <Panel className={nas ? "shown" : "inactive"} minSize={32}>
-            {pane(true)}
-          </Panel>
-          <PanelResizeHandle className="divider" />
           <Panel className={nas ? "inactive" : "shown"} minSize={32}>
             {pane(false)}
+          </Panel>
+          <PanelResizeHandle className="divider" />
+          <Panel className={nas ? "shown" : "inactive"} minSize={32}>
+            {pane(true)}
           </Panel>
         </PanelGroup>
       </FileDrag>

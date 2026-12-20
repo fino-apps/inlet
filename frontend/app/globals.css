@@ -441,10 +441,22 @@ summary {
 .grid {
   display: grid;
   align-items: center;
-  grid-template-columns: 18px minmax(0, 1fr) 78px 80px 96px 29px;
-  gap: 9px;
+  grid-template-columns:
+    18px minmax(96px, 1fr) var(--col-size, 96px) var(--col-type, 104px)
+    var(--col-modified, 128px) 29px;
+  gap: 0;
   padding: 0 9px;
   font-size: 12px;
+}
+.grid > :nth-child(2) {
+  padding: 0 10px 0 9px;
+}
+.grid > :nth-child(3),
+.grid > :nth-child(4),
+.grid > :nth-child(5) {
+  padding: 0 10px;
+  text-align: left;
+  justify-content: start;
 }
 .head {
   border-block: 1px solid var(--line);
@@ -452,11 +464,25 @@ summary {
   min-height: 34px;
   flex: none;
 }
+.head-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  min-width: 0;
+}
 .head button {
   padding: 5px 0;
-  gap: 4px;
+  gap: 5px;
+  max-width: 100%;
   justify-content: start;
+  overflow: hidden;
   transition: color 0.14s ease;
+}
+.head button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .head button:hover:not(:disabled),
 .head button:focus-visible {
@@ -479,6 +505,34 @@ summary {
 .head button:hover .sort-arrow,
 .head button:focus-visible .sort-arrow {
   opacity: 1;
+}
+.col-resizer {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 9px;
+  cursor: col-resize;
+  z-index: 1;
+}
+.col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 4px;
+  width: 1px;
+  background: var(--line);
+  transition: background-color 0.14s ease;
+}
+.col-resizer:hover::after,
+.col-resizer:active::after {
+  background: color-mix(in srgb, var(--accent) 65%, var(--line));
+}
+body.resizing-cols,
+body.resizing-cols * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 .rows {
   overflow: auto;
@@ -604,14 +658,6 @@ footer span:last-child {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.grid > :nth-child(3) {
-  text-align: right;
-  justify-content: end;
-}
-.grid > :nth-child(5) {
-  text-align: right;
-  justify-content: end;
 }
 .filename {
   gap: 0;
@@ -852,7 +898,8 @@ progress {
 }
 @container (max-width:580px) {
   .grid {
-    grid-template-columns: 18px minmax(0, 1fr) 78px 96px 29px;
+    grid-template-columns:
+      18px minmax(0, 1fr) var(--col-size, 96px) var(--col-modified, 128px) 29px;
   }
   .grid > :nth-child(4) {
     display: none;
@@ -860,8 +907,7 @@ progress {
 }
 @container (max-width:480px) {
   .grid {
-    grid-template-columns: 16px minmax(0, 1fr) 64px 30px;
-    gap: 6px;
+    grid-template-columns: 16px minmax(0, 1fr) var(--col-size, 84px) 30px;
     padding: 0 5px;
   }
   .grid > :nth-child(5) {
