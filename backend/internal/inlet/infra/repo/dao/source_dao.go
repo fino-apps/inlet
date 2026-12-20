@@ -1,0 +1,137 @@
+package dao
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/fino-apps/inlet/backend/internal/inlet/domain/model"
+	pmodel "github.com/fino-apps/inlet/backend/internal/inlet/infra/repo/model/sqlite"
+	"github.com/fino-io/core/go/fino/core"
+	"github.com/fino-io/finokit/db"
+	"gorm.io/gorm"
+)
+
+//go:generate mockgen -destination=mocks/source_dao.go -package=mocks . ISourceDao
+type ISourceDao interface {
+	Get(ctx context.Context, id model.SourceID, opts ...db.Option) (*pmodel.Source, error)
+	List(ctx context.Context, filter model.SourceFilter, afterID model.SourceID, limit int, opts ...db.Option) ([]*pmodel.Source, error)
+	Count(ctx context.Context, filter model.SourceFilter, opts ...db.Option) (int64, error)
+	Create(ctx context.Context, record *pmodel.Source, opts ...db.Option) (model.SourceID, error)
+	Update(ctx context.Context, id model.SourceID, fields map[string]interface{}, opts ...db.Option) error
+	Delete(ctx context.Context, id model.SourceID, opts ...db.Option) error
+}
+
+type SourceDaoImpl struct {
+	p db.Provider
+}
+
+func NewSourceDaoImpl(p db.Provider) ISourceDao {
+	return &SourceDaoImpl{
+		p: p,
+	}
+}
+
+func AutoMigrateSource(provider db.Provider) error {
+	if provider == nil {
+		return fmt.Errorf("db provider is nil")
+	}
+
+	gdb := provider.NewSession(context.Background())
+	if gdb == nil {
+		return fmt.Errorf("gorm DB is nil")
+	}
+
+	if err := gdb.AutoMigrate(&pmodel.Source{}); err != nil {
+		return fmt.Errorf("auto migrate source model: %w", err)
+	}
+
+	return nil
+}
+
+func (m *SourceDaoImpl) baseQuery(ctx context.Context, opts ...db.Option) *gorm.DB {
+	tx := m.p.NewSession(ctx, opts...).Model(&pmodel.Source{})
+	return tx
+}
+
+func (m *SourceDaoImpl) Get(ctx context.Context, id model.SourceID, opts ...db.Option) (*pmodel.Source, error) {
+	record := &pmodel.Source{}
+	err := m.baseQuery(ctx, opts...).First(record, "id = ?", id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, core.NewNotFoundError("source %s not found", id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return record, nil
+}
+
+func (m *SourceDaoImpl) Create(ctx context.Context, record *pmodel.Source, opts ...db.Option) (model.SourceID, error) {
+	result := m.p.NewSession(ctx, opts...).Create(record)
+	if errors.Is(result.Error, gorm.ErrDuplicatedKey) {
+		return "", core.NewAlreadyExistsError("source already exists")
+	}
+	if result.Error != nil {
+		return "", result.Error
+	}
+	return record.ID, nil
+}
+
+func (m *SourceDaoImpl) filteredQuery(ctx context.Context, filter model.SourceFilter, opts ...db.Option) *gorm.DB {
+	tx := m.baseQuery(ctx, opts...)
+	if len(filter.IDs) > 0 {
+		tx = tx.Where("id in ?", filter.IDs)
+	}
+	return tx
+}
+
+func (m *SourceDaoImpl) List(ctx context.Context, filter model.SourceFilter, afterID model.SourceID, limit int, opts ...db.Option) ([]*pmodel.Source, error) {
+	var records []*pmodel.Source
+	tx := m.filteredQuery(ctx, filter, opts...)
+	tx = tx.Order("id DESC")
+	if afterID != "" {
+		tx = tx.Where("id < ?", afterID)
+	}
+	if limit > 0 {
+		tx = tx.Limit(limit)
+	}
+	if err := tx.Find(&records).Error; err != nil {
+		return nil, err
+	}
+
+	return records, nil
+}
+
+func (m *SourceDaoImpl) Count(ctx context.Context, filter model.SourceFilter, opts ...db.Option) (int64, error) {
+	tx := m.filteredQuery(ctx, filter, opts...)
+	var count int64
+	if err := tx.Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+func (m *SourceDaoImpl) Update(ctx context.Context, id model.SourceID, fields map[string]interface{}, opts ...db.Option) error {
+	result := m.baseQuery(ctx, opts...).Where("id = ?", id).Updates(fields)
+	if errors.Is(result.Error, gorm.ErrDuplicatedKey) {
+		return core.NewAlreadyExistsError("source already exists")
+	}
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return core.NewNotFoundError("source %s not found", id)
+	}
+	return nil
+}
+
+func (m *SourceDaoImpl) Delete(ctx context.Context, id model.SourceID, opts ...db.Option) error {
+	result := m.baseQuery(ctx, opts...).Where("id = ?", id).Delete(&pmodel.Source{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return core.NewNotFoundError("source %s not found", id)
+	}
+	return nil
+}

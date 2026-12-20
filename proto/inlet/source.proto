@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package inlet;
+
+import "fino/core/time.proto";
+import "fino/options.proto";
+
+option go_package = "github.com/fino-apps/inlet/go/inlet;inlet";
+
+// 数据源模型，保存本地 NAS 共享文件夹或远端 WebDAV 连接元数据与加密凭据。
+message Source {
+  option (fino.model) = {generate: true services: "InletService"};
+
+  string id = 1 [(fino.db) = {len: 255 comment: "主键，本地源使用 nas:<path>，远端源使用 UUID"}];
+  string name = 2 [(fino.db) = {len: 128 unique_index: "idx_source_name" comment: "数据源显示名称"}];
+  string path = 3 [(fino.db) = {len: 512 default: "" comment: "本地 NAS 共享文件夹绝对路径，远端源为空"}];
+  string url = 4 [(fino.db) = {len: 1024 default: "" comment: "远端 WebDAV 服务地址，本地源为空"}];
+  string username = 5 [(fino.db) = {len: 255 default: "" comment: "远端 WebDAV 账号"}];
+  bytes sealed_secret = 6 [(fino.db) = {comment: "使用 AES-GCM 加密的 WebDAV 密码密文"}];
+
+  fino.core.Timestamp create_time = 98 [(fino.db) = {comment: "创建时间"}];
+  fino.core.Timestamp update_time = 99 [(fino.db) = {comment: "最后更新时间"}];
+}

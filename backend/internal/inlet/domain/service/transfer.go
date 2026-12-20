@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -12,29 +13,30 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/fino-apps/inlet/backend/internal/inlet/domain/model"
 	"github.com/fino-apps/inlet/backend/internal/inlet/infra/nas"
 	"github.com/fino-apps/inlet/backend/internal/inlet/infra/webdav"
-	pb "github.com/fino-apps/inlet/go/inlet/v1"
-	bolt "go.etcd.io/bbolt"
-	"google.golang.org/protobuf/proto"
+	"github.com/fino-io/core/go/fino/core"
 )
 
 type transfer struct {
 	workspace *Workspace
-	job       *pb.TransferView
+	job       *model.TransferSnapshot
+	details   []string
 	from      drive
 	to        drive
 }
 
 // A request transport may still be reading a PUT body after returning an error.
-// Give each file its own counter and never mutate a published protobuf.
+// Give each file its own counter and never mutate a published snapshot.
 func (r *transfer) phase(phase, name string, size int64) *atomic.Int64 {
 	count := new(atomic.Int64)
 	r.job.Phase = phase
 	r.job.Current = name
 	r.job.FileSize = size
+	r.job.DetailsJson = model.EncodeDetails(r.details)
 	r.workspace.mu.Lock()
-	r.workspace.current = proto.CloneOf(r.job)
+	r.workspace.current = cloneTransferSnapshot(r.job)
 	r.workspace.bytes = count
 	r.workspace.mu.Unlock()
 	return count
@@ -44,6 +46,7 @@ func (r *transfer) record(name string, err error) {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
+
 	message := err.Error()
 	if errors.Is(err, fs.ErrExist) {
 		r.job.Conflicts++
@@ -51,49 +54,59 @@ func (r *transfer) record(name string, err error) {
 	} else {
 		r.job.Failed++
 	}
-	if len(r.job.Details) < 100 {
-		r.job.Details = append(r.job.Details, name+" · "+message)
+	if len(r.details) < 100 {
+		r.details = append(r.details, name+" · "+message)
 	}
 }
 
 func (r *transfer) execute(ctx context.Context) {
 	j := r.job
+	sourceLoc := model.Location{
+		SourceID: j.SourceId,
+		Path:     j.SourcePath,
+	}
+	targetLoc := model.Location{
+		SourceID: j.TargetSourceId,
+		Path:     j.TargetPath,
+	}
+
 	var err error
-	r.from, err = r.workspace.drive(j.Source)
+	r.from, err = r.workspace.drive(ctx, sourceLoc)
 	if err != nil {
-		r.record(j.Source.Path, err)
+		r.record(j.SourcePath, err)
 		return
 	}
 	defer r.from.close()
-	r.to, err = r.workspace.drive(j.Target)
+
+	r.to, err = r.workspace.drive(ctx, targetLoc)
 	if err != nil {
-		r.record(j.Target.Path, err)
+		r.record(j.TargetPath, err)
 		return
 	}
 	defer r.to.close()
 
 	if j.TaskId != "" {
-		r.record(j.Source.Path, r.folder(ctx, j.Source.Path, j.Target.Path))
+		r.record(j.SourcePath, r.folder(ctx, j.SourcePath, j.TargetPath))
 		return
 	}
 
-	entries, err := r.from.list(ctx, path.Dir(j.Source.Path))
+	entries, err := r.from.list(ctx, path.Dir(j.SourcePath))
 	if err != nil {
-		r.record(j.Source.Path, err)
+		r.record(j.SourcePath, err)
 		return
 	}
 	for _, entry := range entries {
-		if entry.ID != j.Source.Path {
+		if entry.ID != j.SourcePath {
 			continue
 		}
 
-		dest, err := r.to.list(ctx, path.Dir(j.Target.Path))
+		dest, err := r.to.list(ctx, path.Dir(j.TargetPath))
 		if err != nil {
-			r.record(j.Target.Path, err)
+			r.record(j.TargetPath, err)
 			return
 		}
 		for _, e := range dest {
-			if e.ID != j.Target.Path {
+			if e.ID != j.TargetPath {
 				continue
 			}
 			if entry.Dir && e.Dir && j.Policy == "resume" {
@@ -103,10 +116,10 @@ func (r *transfer) execute(ctx context.Context) {
 			}
 			return
 		}
-		r.record(entry.ID, r.copy(ctx, entry, j.Target.Path))
+		r.record(entry.ID, r.copy(ctx, entry, j.TargetPath))
 		return
 	}
-	r.record(j.Source.Path, fs.ErrNotExist)
+	r.record(j.SourcePath, fs.ErrNotExist)
 }
 
 func (r *transfer) folder(ctx context.Context, from, to string) error {
@@ -120,6 +133,7 @@ func (r *transfer) folder(ctx context.Context, from, to string) error {
 	if err != nil {
 		return err
 	}
+
 	existing := make(map[string]webdav.Entry, len(dest))
 	for _, e := range dest {
 		existing[e.Name] = e
@@ -152,12 +166,13 @@ func (r *transfer) folder(ctx context.Context, from, to string) error {
 
 func (r *transfer) compare(ctx context.Context, a, b webdav.Entry) error {
 	local, remote := r.from, r.to
-	cloudID := r.job.Target.SourceId
+	cloudID := r.job.TargetSourceId
 	if local.local == nil {
 		local, remote = remote, local
 		a, b = b, a
-		cloudID = r.job.Source.SourceId
+		cloudID = r.job.SourceId
 	}
+
 	f, err := local.local.Open(a.ID)
 	if err != nil {
 		return err
@@ -178,6 +193,7 @@ func (r *transfer) compare(ctx context.Context, a, b webdav.Entry) error {
 	if err != nil {
 		return err
 	}
+
 	if !bytes.Equal(h.Sum(nil), digest) {
 		return fs.ErrExist
 	}
@@ -200,20 +216,24 @@ func (c contextReader) Read(b []byte) (int, error) {
 // Only reuse a digest for the same remote resource and strong validator.
 // Without a trustworthy ETag, equal size and mtime do not prove equality.
 func (r *transfer) remoteDigest(ctx context.Context, d drive, id string, e webdav.Entry) ([]byte, error) {
-	key := sha256.Sum256([]byte(id + "\x00" + e.ID))
-	version := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d", e.ETag, e.Size, e.ModifiedTime.Unix())))
+	keySum := sha256.Sum256([]byte(id + "\x00" + e.ID))
+	key := model.FingerprintID(hex.EncodeToString(keySum[:]))
+	versionSum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d", e.ETag, e.Size, e.ModifiedTime.Unix())))
+	versionHex := hex.EncodeToString(versionSum[:])
 	strong := len(e.ETag) > 2 && strings.HasPrefix(e.ETag, `"`) && strings.HasSuffix(e.ETag, `"`)
+
+	var existing *model.Fingerprint
 	if strong {
-		var cached []byte
-		err := r.workspace.db.View(func(tx *bolt.Tx) error {
-			v := tx.Bucket([]byte("fingerprints")).Get(key[:])
-			if len(v) == 2*sha256.Size && bytes.Equal(v[:sha256.Size], version[:]) {
-				cached = bytes.Clone(v[sha256.Size:])
+		fp, err := r.workspace.fingerprints.GetFingerprint(ctx, key)
+		if err == nil {
+			existing = fp
+			if fp.VersionHash() == versionHex {
+				if digest, decodeErr := hex.DecodeString(fp.DigestHash()); decodeErr == nil {
+					return digest, nil
+				}
 			}
-			return nil
-		})
-		if err != nil || cached != nil {
-			return cached, err
+		} else if !core.IsNotFoundError(err) {
+			return nil, err
 		}
 	}
 
@@ -225,11 +245,22 @@ func (r *transfer) remoteDigest(ctx context.Context, d drive, id string, e webda
 	if err != nil {
 		return nil, err
 	}
+
 	digest := h.Sum(nil)
 	if strong {
-		err = r.workspace.db.Update(func(tx *bolt.Tx) error {
-			return tx.Bucket([]byte("fingerprints")).Put(key[:], append(version[:], digest...))
+		now := core.Now()
+		fp := model.RebuildFingerprint(model.FingerprintSnapshot{
+			ID:          key,
+			VersionHash: versionHex,
+			DigestHash:  hex.EncodeToString(digest),
+			CreateTime:  now,
+			UpdateTime:  now,
 		})
+		if existing != nil {
+			err = r.workspace.fingerprints.UpdateFingerprint(ctx, fp, []string{"versionHash", "digestHash", "updateTime"})
+		} else {
+			_, err = r.workspace.fingerprints.CreateFingerprint(ctx, fp)
+		}
 	}
 	return digest, err
 }

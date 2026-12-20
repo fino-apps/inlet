@@ -41,17 +41,24 @@ func mapServerError(err error) error {
 			code = codes.DeadlineExceeded
 		case errcode.IsPlatformUnauthenticated(business):
 			code = codes.Unauthenticated
-		case errcode.IsPlatformForbidden(business):
+		case errcode.IsPlatformForbidden(business), errcode.IsInletPermissionDenied(business):
 			code = codes.PermissionDenied
-		case errcode.IsPlatformNotFound(business):
+		case errcode.IsPlatformNotFound(business), errcode.IsInletNotFound(business):
 			code = codes.NotFound
-		case errcode.IsPlatformConflict(business):
+		case errcode.IsPlatformConflict(business),
+			errcode.IsInletConflict(business),
+			errcode.IsInletNameConflict(business):
 			code = codes.AlreadyExists
+		case errcode.IsInletBusy(business):
+			code = codes.FailedPrecondition
 		case errcode.IsPlatformTooManyRequests(business):
 			code = codes.ResourceExhausted
 		case errcode.IsPlatformBadRequest(business),
 			errcode.IsInletRequestMissing(business),
-			errcode.IsInletRequestValidationFailed(business):
+			errcode.IsInletRequestValidationFailed(business),
+			errcode.IsInletInvalidArgument(business),
+			errcode.IsInletPasswordRequired(business),
+			errcode.IsInletTaskLocationChanged(business):
 			code = codes.InvalidArgument
 		}
 		return status.Error(code, business.Message())

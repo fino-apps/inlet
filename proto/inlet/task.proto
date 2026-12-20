@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package inlet;
+
+import "fino/core/time.proto";
+import "fino/options.proto";
+
+option go_package = "github.com/fino-apps/inlet/go/inlet;inlet";
+
+// 同步任务模型，保存源目录与目标目录的映射关系。
+message Task {
+  option (fino.model) = {generate: true services: "InletService"};
+
+  string id = 1 [(fino.db) = {len: 36 comment: "主键（UUIDv7）"}];
+  string name = 2 [(fino.db) = {len: 128 unique_index: "idx_task_name" comment: "任务名称"}];
+  string source_id = 3 [(fino.db) = {len: 255 index: "idx_task_source_id" comment: "源数据源 ID"}];
+  string source_path = 4 [(fino.db) = {len: 1024 default: "." comment: "相对源根目录的路径，根目录为 ."}];
+  string target_source_id = 5 [(fino.db) = {len: 255 index: "idx_task_target_source_id" comment: "目标数据源 ID"}];
+  string target_path = 6 [(fino.db) = {len: 1024 default: "." comment: "相对目标根目录的路径，根目录为 ."}];
+
+  fino.core.Timestamp create_time = 98 [(fino.db) = {comment: "创建时间"}];
+  fino.core.Timestamp update_time = 99 [(fino.db) = {comment: "最后更新时间"}];
+}

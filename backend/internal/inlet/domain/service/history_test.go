@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"io"
 	"io/fs"
@@ -12,99 +11,109 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fino-apps/inlet/backend/internal/inlet/domain/model"
 	"github.com/fino-apps/inlet/backend/internal/inlet/infra/nas"
-	pb "github.com/fino-apps/inlet/go/inlet/v1"
-	bolt "go.etcd.io/bbolt"
+	"github.com/fino-io/core/go/fino/core"
 )
 
 func TestBatchAndHistory(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	check(t, err)
+
 	ctx, stop := context.WithCancel(t.Context())
 	stop()
-	w, err := Open(ctx, filepath.Join(t.TempDir(), "history.db"), base64.StdEncoding.EncodeToString(make([]byte, 32)), dir)
+
+	deps := newTestDeps(t, dir)
+	w, err := NewWorkspace(ctx, deps)
 	check(t, err)
 	defer w.Close()
 	<-w.done
-	check(t, w.AddRoot(dir))
-	check(t, w.db.Update(func(tx *bolt.Tx) error {
-		return put(tx, "sources", "remote", &pb.SourceView{
-			Id:   "remote",
-			Name: "cloud",
-		})
-	}))
 
-	local := &pb.Location{
-		SourceId: "nas:" + dir,
+	liveCtx := t.Context()
+	check(t, w.AddRoot(liveCtx, dir))
+
+	now := core.Now()
+	_, err = deps.Sources.CreateSource(liveCtx, model.RebuildSource(model.SourceSnapshot{
+		ID:         "remote",
+		Name:       "cloud",
+		CreateTime: now,
+		UpdateTime: now,
+	}))
+	check(t, err)
+
+	local := model.Location{
+		SourceID: "nas:" + dir,
 		Path:     "a",
 	}
-	remote := &pb.Location{
-		SourceId: "remote",
+	remote := model.Location{
+		SourceID: "remote",
 		Path:     ".",
 	}
-	invalidItem := &pb.Location{
-		SourceId: local.SourceId,
+	invalidItem := model.Location{
+		SourceID: local.SourceID,
 		Path:     "#recycle/a",
 	}
-	if w.Enqueue("", []*pb.Location{local, invalidItem}, remote) == nil {
+	if w.Enqueue(liveCtx, "", []model.Location{local, invalidItem}, remote) == nil {
 		t.Fatal("accepted protected item")
 	}
-	view, err := w.Transfers("", "", 1)
+
+	view, err := w.Transfers(liveCtx, "", "", 1)
 	check(t, err)
 	if len(view.Transfers) != 0 {
 		t.Fatal("partial batch committed")
 	}
 
-	second := &pb.Location{
-		SourceId: local.SourceId,
+	second := model.Location{
+		SourceID: local.SourceID,
 		Path:     "b",
 	}
-	check(t, w.Enqueue("", []*pb.Location{local, second}, remote))
-	view, err = w.Transfers("", "", 1)
+	check(t, w.Enqueue(liveCtx, "", []model.Location{local, second}, remote))
+
+	view, err = w.Transfers(liveCtx, "", "", 1)
 	check(t, err)
 	if view.ActiveCount != 2 || view.NextBefore == "" || len(view.Transfers) != 1 {
 		t.Fatal(view)
 	}
-	next, err := w.Transfers(view.NextBefore, "", 1)
+
+	next, err := w.Transfers(liveCtx, view.NextBefore, "", 1)
 	check(t, err)
-	if len(next.Transfers) != 1 || next.NextBefore != "" || next.Transfers[0].Id == view.Transfers[0].Id {
+	if len(next.Transfers) != 1 || next.NextBefore != "" || next.Transfers[0].ID() == view.Transfers[0].ID() {
 		t.Fatal(next)
 	}
 
-	old := next.Transfers[0].Id
-	check(t, w.Cancel(old))
-	check(t, w.Retry(old))
-	view, err = w.Transfers("", "", 10)
+	old := string(next.Transfers[0].ID())
+	check(t, w.Cancel(liveCtx, old))
+	check(t, w.Retry(liveCtx, old))
+
+	view, err = w.Transfers(liveCtx, "", "", 10)
 	check(t, err)
-	if len(view.Transfers) != 3 || view.Transfers[0].RetryOf != old || view.Transfers[2].Status != "canceled" {
+	if len(view.Transfers) != 3 || view.Transfers[0].RetryOf() != old || view.Transfers[2].Status() != "canceled" {
 		t.Fatal(view)
 	}
-	check(t, w.Clear("", true))
-	view, err = w.Transfers("", "", 10)
+
+	check(t, w.Clear(liveCtx, "", true))
+	view, err = w.Transfers(liveCtx, "", "", 10)
 	check(t, err)
 	if len(view.Transfers) != 2 || view.ActiveCount != 2 {
 		t.Fatal("cleared active jobs")
 	}
 
-	check(t, w.db.Update(func(tx *bolt.Tx) error {
-		expired := &pb.TransferView{
-			Id:      "expired",
-			Status:  "done",
-			Updated: time.Now().AddDate(0, 0, -(historyRetentionDays + 1)).UnixMilli(),
-			TaskId:  "task",
-		}
-		if err := put(tx, "jobs", expired.Id, expired); err != nil {
-			return err
-		}
-		if err := indexJob(tx, expired); err != nil {
-			return err
-		}
-		return prune(tx, false)
+	_, err = deps.Transfers.CreateTransfer(liveCtx, model.RebuildTransfer(model.TransferSnapshot{
+		ID:          "expired",
+		Status:      "done",
+		UpdatedMs:   time.Now().AddDate(0, 0, -(historyRetentionDays + 1)).UnixMilli(),
+		TaskId:      "task",
+		DetailsJson: "[]",
+		CreateTime:  now,
+		UpdateTime:  now,
 	}))
-	view, err = w.Transfers("", "task", 10)
+	check(t, err)
+	check(t, w.pruneFinished(liveCtx, false))
+
+	view, err = w.Transfers(liveCtx, "", "task", 10)
 	check(t, err)
 	if len(view.Transfers) != 0 {
-		t.Fatal("expired task still indexed")
+		t.Fatal("expired task still present")
 	}
 }
 
@@ -112,6 +121,7 @@ func TestNASProtection(t *testing.T) {
 	root, err := os.OpenRoot(t.TempDir())
 	check(t, err)
 	defer root.Close()
+
 	for _, name := range []string{"@eaDir", "#snapshot", "#recycle", ".inlet-part-test"} {
 		check(t, root.Mkdir(name, 0700))
 		if nas.Visible("nested/" + name + "/item") {
@@ -124,11 +134,13 @@ func TestNASProtection(t *testing.T) {
 	if err := nas.Rename(root, "a", "b"); !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("expected conflict: %v", err)
 	}
+
 	data, err := root.ReadFile("b")
 	check(t, err)
 	if string(data) != "target" {
 		t.Fatal("destination overwritten")
 	}
+
 	check(t, nas.Rename(root, "a", "c"))
 	entries, err := (drive{local: root}).list(t.Context(), ".")
 	check(t, err)

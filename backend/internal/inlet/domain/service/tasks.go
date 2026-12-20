@@ -1,85 +1,118 @@
 package service
 
 import (
+	"context"
+	"strings"
+
+	"github.com/fino-apps/inlet/backend/internal/inlet/domain/model"
 	"github.com/fino-apps/inlet/backend/internal/inlet/infra/nas"
 	"github.com/fino-apps/inlet/backend/internal/inlet/infra/webdav"
-	pb "github.com/fino-apps/inlet/go/inlet/v1"
-	"github.com/google/uuid"
-	bolt "go.etcd.io/bbolt"
+	"github.com/fino-io/core/go/fino/core"
 )
 
-func active(j *pb.TransferView) bool {
-	return j.Status == "running" || j.Status == "queued"
+var taskUpdateMask = []string{
+	"name",
+	"sourceId",
+	"sourcePath",
+	"targetSourceId",
+	"targetPath",
+	"updateTime",
 }
 
-func pair(tx *bolt.Tx, from, to *pb.Location) (*pb.SourceView, *pb.SourceView, error) {
-	if !webdav.ValidPath(from.GetPath()) || !webdav.ValidPath(to.GetPath()) || !nas.Visible(from.Path) || !nas.Visible(to.Path) {
-		return nil, nil, invalid
+func (w *Workspace) pair(ctx context.Context, from, to model.Location) (*model.Source, *model.Source, error) {
+	if !webdav.ValidPath(from.Path) || !webdav.ValidPath(to.Path) || !nas.Visible(from.Path) || !nas.Visible(to.Path) {
+		return nil, nil, model.ErrInvalid
 	}
 
-	var a, b pb.SourceView
-	if err := read(tx, "sources", from.SourceId, &a); err != nil {
-		return nil, nil, err
+	a, err := w.sources.GetSource(ctx, model.SourceID(from.SourceID))
+	if err != nil {
+		return nil, nil, mapRepoError(err)
 	}
 
-	if err := read(tx, "sources", to.SourceId, &b); err != nil {
-		return nil, nil, err
+	b, err := w.sources.GetSource(ctx, model.SourceID(to.SourceID))
+	if err != nil {
+		return nil, nil, mapRepoError(err)
 	}
 
-	if (a.Path == "") == (b.Path == "") {
-		return nil, nil, invalid
+	if a.IsLocal() == b.IsLocal() {
+		return nil, nil, model.ErrInvalid
 	}
 
-	if b.Path != "" && nas.Access(b.Path) != "read-write" {
-		return nil, nil, denied
+	if b.IsLocal() && nas.Access(b.Path()) != "read-write" {
+		return nil, nil, model.ErrDenied
 	}
-	return &a, &b, nil
+
+	return a, b, nil
 }
 
-func taskIdle(tx *bolt.Tx, id string) error {
-	jobs, err := records[pb.TransferView](tx, "active")
+func (w *Workspace) taskIdle(ctx context.Context, id string) error {
+	jobs, err := w.listAllTransfers(ctx)
 	if err != nil {
 		return err
 	}
 	for _, j := range jobs {
-		if j.TaskId == id && active(j) {
-			return busy
+		if j.TaskId() == id && j.IsActive() {
+			return model.ErrBusy
 		}
 	}
 	return nil
 }
 
-func (w *Workspace) SaveTask(t *pb.TaskView) error {
-	if t.Name == "" {
-		return invalid
+func (w *Workspace) SaveTask(ctx context.Context, in model.TaskInput) error {
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return model.ErrInvalid
 	}
-	return w.db.Update(func(tx *bolt.Tx) error {
-		if _, _, err := pair(tx, t.Source, t.Target); err != nil {
-			return err
-		}
-		if t.Id == "" {
-			t.Id = uuid.NewString()
-		} else {
-			if err := read(tx, "tasks", t.Id, &pb.TaskView{}); err != nil {
-				return err
-			}
 
-			if err := taskIdle(tx, t.Id); err != nil {
-				return err
-			}
-		}
-		if err := uniqueName[pb.TaskView](tx, "tasks", t.Id, t.Name); err != nil {
+	if _, _, err := w.pair(ctx, in.Source, in.Target); err != nil {
+		return err
+	}
+
+	if in.ID == "" {
+		if err := w.ensureUniqueTaskName(ctx, "", name); err != nil {
 			return err
 		}
-		return put(tx, "tasks", t.Id, t)
-	})
+		task, err := model.NewTask(model.CreateTaskInput{
+			Name:           name,
+			SourceId:       in.Source.SourceID,
+			SourcePath:     in.Source.Path,
+			TargetSourceId: in.Target.SourceID,
+			TargetPath:     in.Target.Path,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = w.tasks.CreateTask(ctx, task)
+		return mapRepoError(err)
+	}
+
+	id := model.TaskID(in.ID)
+	existing, err := w.tasks.GetTask(ctx, id)
+	if err != nil {
+		return mapRepoError(err)
+	}
+
+	if err := w.taskIdle(ctx, in.ID); err != nil {
+		return err
+	}
+
+	if err := w.ensureUniqueTaskName(ctx, id, name); err != nil {
+		return err
+	}
+
+	snap := existing.Snapshot()
+	snap.Name = name
+	snap.SourceId = in.Source.SourceID
+	snap.SourcePath = in.Source.Path
+	snap.TargetSourceId = in.Target.SourceID
+	snap.TargetPath = in.Target.Path
+	snap.UpdateTime = core.Now()
+	return mapRepoError(w.tasks.UpdateTask(ctx, model.RebuildTask(snap), taskUpdateMask))
 }
 
-func (w *Workspace) DeleteTask(id string) error {
-	return w.db.Update(func(tx *bolt.Tx) error {
-		if err := taskIdle(tx, id); err != nil {
-			return err
-		}
-		return tx.Bucket([]byte("tasks")).Delete([]byte(id))
-	})
+func (w *Workspace) DeleteTask(ctx context.Context, id string) error {
+	if err := w.taskIdle(ctx, id); err != nil {
+		return err
+	}
+	return mapRepoError(w.tasks.DeleteTask(ctx, model.TaskID(id)))
 }

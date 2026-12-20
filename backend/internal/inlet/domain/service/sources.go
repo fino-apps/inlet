@@ -2,138 +2,142 @@ package service
 
 import (
 	"context"
-	"errors"
-	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/fino-apps/inlet/backend/internal/inlet/domain/model"
 	"github.com/fino-apps/inlet/backend/internal/inlet/infra/nas"
 	"github.com/fino-apps/inlet/backend/internal/inlet/infra/webdav"
-	pb "github.com/fino-apps/inlet/go/inlet/v1"
+	"github.com/fino-io/core/go/fino/core"
 	"github.com/google/uuid"
-	bolt "go.etcd.io/bbolt"
-	"google.golang.org/protobuf/proto"
 )
 
-var volume = regexp.MustCompile("^/volume[0-9]+$")
+var sourceUpdateMask = []string{
+	"name",
+	"path",
+	"url",
+	"username",
+	"sealedSecret",
+	"updateTime",
+}
 
 func (w *Workspace) shares() []string {
-	if w.localRoot != "" {
-		resolved, err := filepath.EvalSymlinks(w.localRoot)
-		if err != nil || !filepath.IsAbs(resolved) {
-			return nil
-		}
-		return []string{resolved}
-	}
-	volumes, _ := filepath.Glob("/volume[0-9]*")
-	var paths []string
-	for _, dir := range volumes {
-		if !volume.MatchString(dir) {
-			continue
-		}
-		entries, _ := os.ReadDir(dir)
-		for _, entry := range entries {
-			if entry.IsDir() && !strings.HasPrefix(entry.Name(), "@") && !strings.HasPrefix(entry.Name(), ".") {
-				paths = append(paths, filepath.Join(dir, entry.Name()))
-			}
-		}
-	}
-	return paths
+	return nas.Shares(w.localRoot)
 }
 
-func (w *Workspace) Overview() (*pb.WorkspaceView, error) {
-	view := &pb.WorkspaceView{Shares: w.shares()}
-	err := w.db.View(func(tx *bolt.Tx) error {
-		var err error
-		view.Sources, err = records[pb.SourceView](tx, "sources")
-		if err != nil {
-			return err
-		}
-		view.Tasks, err = records[pb.TaskView](tx, "tasks")
-		return err
-	})
-	for _, src := range view.Sources {
-		if src.Path != "" {
-			src.Access = nas.Access(src.Path)
-		}
+func (w *Workspace) Overview(ctx context.Context) (*model.WorkspaceOverview, error) {
+	sources, err := w.listAllSources(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return view, err
+
+	tasks, err := w.listAllTasks(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]model.SourceItem, 0, len(sources))
+	for _, src := range sources {
+		access := ""
+		if src.IsLocal() {
+			access = nas.Access(src.Path())
+		}
+		items = append(items, model.SourceItem{
+			Source: src,
+			Access: access,
+		})
+	}
+
+	return &model.WorkspaceOverview{
+		Shares:  w.shares(),
+		Sources: items,
+		Tasks:   tasks,
+	}, nil
 }
 
-func (w *Workspace) AddRoot(dir string) error {
+func (w *Workspace) AddRoot(ctx context.Context, dir string) error {
 	if !slices.Contains(w.shares(), dir) || nas.Access(dir) == "denied" {
-		return denied
+		return model.ErrDenied
 	}
 
 	root, err := openRoot(dir)
 	if err != nil {
-		return denied
+		return model.ErrDenied
 	}
 	defer root.Close()
 
-	return w.db.Update(func(tx *bolt.Tx) error {
-		src := &pb.SourceView{
-			Id:   "nas:" + dir,
-			Name: dir,
-			Path: dir,
-		}
-		if err := uniqueName[pb.SourceView](tx, "sources", src.Id, src.Name); err != nil {
-			return err
-		}
-		return put(tx, "sources", src.Id, src)
+	id := model.SourceID("nas:" + dir)
+	if err := w.ensureUniqueSourceName(ctx, id, dir); err != nil {
+		return err
+	}
+
+	now := core.Now()
+	src := model.RebuildSource(model.SourceSnapshot{
+		ID:         id,
+		Name:       dir,
+		Path:       dir,
+		CreateTime: now,
+		UpdateTime: now,
 	})
+	_, err = w.sources.CreateSource(ctx, src)
+	return mapRepoError(err)
 }
 
-func (w *Workspace) password(tx *bolt.Tx, id string) (string, error) {
-	data := tx.Bucket([]byte("secrets")).Get([]byte(id))
-	plain, err := w.vault.Open(nil, nil, data, []byte(id))
+func (w *Workspace) unsealSecret(src *model.Source) (string, error) {
+	if src == nil || len(src.SealedSecret()) == 0 {
+		return "", model.ErrSecretKeyInvalid
+	}
+
+	plain, err := w.vault.Open(src.SealedSecret(), []byte(src.ID()))
 	if err != nil {
-		return "", errors.New("连接密钥无效，请恢复原密钥")
+		return "", model.ErrSecretKeyInvalid
 	}
 	return string(plain), nil
 }
 
-func (w *Workspace) Connect(ctx context.Context, src *pb.SourceView, password string) error {
-	src.Name = strings.TrimSpace(src.Name)
-	if src.Name == "" || src.Username == "" || src.Url == "" {
-		return invalid
+func (w *Workspace) Connect(ctx context.Context, in model.ConnectInput) error {
+	name := strings.TrimSpace(in.Name)
+	rawURL := strings.TrimSpace(in.URL)
+	password := in.Password
+	if name == "" || in.Username == "" || rawURL == "" {
+		return model.ErrInvalid
 	}
 
-	var previous pb.SourceView
-	if src.Id == "" {
-		src.Id = uuid.NewString()
+	var previous *model.Source
+	id := model.SourceID(in.ID)
+	if id == "" {
+		id = model.SourceID(uuid.NewString())
 	} else {
-		err := w.db.View(func(tx *bolt.Tx) error {
-			if err := read(tx, "sources", src.Id, &previous); err != nil {
+		var err error
+		previous, err = w.sources.GetSource(ctx, id)
+		if err != nil {
+			return mapRepoError(err)
+		}
+
+		if previous.IsLocal() {
+			return model.ErrInvalid
+		}
+
+		if password == "" {
+			if previous.Url() != rawURL || previous.Username() != in.Username {
+				return model.ErrPasswordRequired
+			}
+			password, err = w.unsealSecret(previous)
+			if err != nil {
 				return err
 			}
-
-			if previous.Path != "" {
-				return invalid
-			}
-
-			if password != "" {
-				return nil
-			}
-
-			if previous.Url != src.Url || previous.Username != src.Username {
-				return errors.New("更改地址或账号时请重新输入密码")
-			}
-			var err error
-			password, err = w.password(tx, src.Id)
-			return err
-		})
-		if err != nil {
-			return err
 		}
 	}
+
 	if password == "" {
-		return invalid
+		return model.ErrInvalid
 	}
 
-	client, err := dav(src, password)
+	client, err := webdav.NewClient(webdav.Credentials{
+		URL:      rawURL,
+		Username: in.Username,
+		Password: password,
+	})
 	if err != nil {
 		return err
 	}
@@ -142,102 +146,113 @@ func (w *Workspace) Connect(ctx context.Context, src *pb.SourceView, password st
 		return err
 	}
 
-	return w.db.Update(func(tx *bolt.Tx) error {
-		if previous.Id != "" {
-			var latest pb.SourceView
-			if err := read(tx, "sources", src.Id, &latest); err != nil {
-				return err
-			}
-
-			if !proto.Equal(&latest, &previous) {
-				return busy
-			}
-
-			changed := previous.Url != src.Url || previous.Username != src.Username
-			if err := checkSource(tx, src.Id, changed); err != nil {
-				return err
-			}
-
-			if changed {
-				// Old transfer snapshots must never be retried against a different account.
-				if err := tx.Bucket([]byte("sources")).Delete([]byte(src.Id)); err != nil {
-					return err
-				}
-				if err := tx.Bucket([]byte("secrets")).Delete([]byte(src.Id)); err != nil {
-					return err
-				}
-				src.Id = uuid.NewString()
-			}
+	changed := false
+	if previous != nil {
+		latest, err := w.sources.GetSource(ctx, id)
+		if err != nil {
+			return mapRepoError(err)
 		}
-		if err := uniqueName[pb.SourceView](tx, "sources", src.Id, src.Name); err != nil {
+		if !latest.Equal(previous) {
+			return model.ErrBusy
+		}
+
+		changed = previous.Url() != rawURL || previous.Username() != in.Username
+		if err := w.checkSourceIdle(ctx, string(id), changed); err != nil {
 			return err
 		}
-		if err := put(tx, "sources", src.Id, src); err != nil {
-			return err
+
+		if changed {
+			// Old transfer snapshots must never be retried against a different account.
+			if err := w.sources.DeleteSource(ctx, id); err != nil {
+				return mapRepoError(err)
+			}
+			id = model.SourceID(uuid.NewString())
 		}
-		sealed := w.vault.Seal(nil, nil, []byte(password), []byte(src.Id))
-		return tx.Bucket([]byte("secrets")).Put([]byte(src.Id), sealed)
-	})
+	}
+
+	if err := w.ensureUniqueSourceName(ctx, id, name); err != nil {
+		return err
+	}
+
+	sealed := w.vault.Seal([]byte(password), []byte(id))
+	now := core.Now()
+	if previous == nil || changed {
+		src := model.RebuildSource(model.SourceSnapshot{
+			ID:           id,
+			Name:         name,
+			Url:          rawURL,
+			Username:     in.Username,
+			SealedSecret: sealed,
+			CreateTime:   now,
+			UpdateTime:   now,
+		})
+		_, err = w.sources.CreateSource(ctx, src)
+		return mapRepoError(err)
+	}
+
+	snap := previous.Snapshot()
+	snap.Name = name
+	snap.Url = rawURL
+	snap.Username = in.Username
+	snap.SealedSecret = sealed
+	snap.UpdateTime = now
+	return mapRepoError(w.sources.UpdateSource(ctx, model.RebuildSource(snap), sourceUpdateMask))
 }
 
-func dav(src *pb.SourceView, password string) (*webdav.Client, error) {
-	return webdav.NewClient(webdav.Credentials{
-		URL:      src.Url,
-		Username: src.Username,
-		Password: password,
-	})
-}
-
-func checkSource(tx *bolt.Tx, id string, checkTasks bool) error {
+func (w *Workspace) checkSourceIdle(ctx context.Context, id string, checkTasks bool) error {
 	if checkTasks {
-		tasks, err := records[pb.TaskView](tx, "tasks")
+		tasks, err := w.listAllTasks(ctx)
 		if err != nil {
 			return err
 		}
 		for _, t := range tasks {
-			if t.Source.SourceId == id || t.Target.SourceId == id {
-				return busy
+			if t.SourceId() == id || t.TargetSourceId() == id {
+				return model.ErrBusy
 			}
 		}
 	}
-	jobs, err := records[pb.TransferView](tx, "active")
+
+	jobs, err := w.listAllTransfers(ctx)
 	if err != nil {
 		return err
 	}
 	for _, j := range jobs {
-		if active(j) && (j.Source.SourceId == id || j.Target.SourceId == id) {
-			return busy
+		if j.IsActive() && (j.SourceId() == id || j.TargetSourceId() == id) {
+			return model.ErrBusy
 		}
 	}
 	return nil
 }
 
-func (w *Workspace) Remove(id string) error {
-	return w.db.Update(func(tx *bolt.Tx) error {
-		if err := checkSource(tx, id, true); err != nil {
-			return err
-		}
-		if err := tx.Bucket([]byte("secrets")).Delete([]byte(id)); err != nil {
-			return err
-		}
-		return tx.Bucket([]byte("sources")).Delete([]byte(id))
-	})
+func (w *Workspace) Remove(ctx context.Context, id string) error {
+	if err := w.checkSourceIdle(ctx, id, true); err != nil {
+		return err
+	}
+	return mapRepoError(w.sources.DeleteSource(ctx, model.SourceID(id)))
 }
 
-func uniqueName[T any, P interface {
-	*T
-	proto.Message
-	GetId() string
-	GetName() string
-}](tx *bolt.Tx, bucket, id, name string) error {
-	return tx.Bucket([]byte(bucket)).ForEach(func(_, data []byte) error {
-		item := P(new(T))
-		if err := proto.Unmarshal(data, item); err != nil {
-			return err
+func (w *Workspace) ensureUniqueSourceName(ctx context.Context, id model.SourceID, name string) error {
+	sources, err := w.listAllSources(ctx)
+	if err != nil {
+		return err
+	}
+	for _, item := range sources {
+		if item.ID() != id && strings.EqualFold(name, item.Name()) {
+			return model.ErrNameConflict
 		}
-		if item.GetId() != id && strings.EqualFold(name, item.GetName()) {
-			return errors.New("名称已被使用，请更换名称")
+	}
+	return nil
+}
+
+func (w *Workspace) ensureUniqueTaskName(ctx context.Context, id model.TaskID, name string) error {
+	tasks, err := w.listAllTasks(ctx)
+	if err != nil {
+		return err
+	}
+	for _, item := range tasks {
+		if item.ID() != id && strings.EqualFold(name, item.Name()) {
+			return model.ErrNameConflict
 		}
-		return nil
-	})
+	}
+	return nil
 }

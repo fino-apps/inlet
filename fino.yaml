@@ -1,5 +1,7 @@
 version: v1
+
 backend:
   inlet-server:
     infra:
+      database: sqlite # mysql / postgres / sqlite
       clients: {}

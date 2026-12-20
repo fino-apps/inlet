@@ -1,0 +1,93 @@
+{
+  "title": "inlet.Transfer",
+  "description": "传输作业模型，记录单次文件传输或同步任务的执行状态与进度。",
+  "type": "object",
+  "properties": {
+    "bytes": {
+      "type": "string",
+      "format": "int64"
+    },
+    "conflicts": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "copied": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "createTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "current": {
+      "type": "string"
+    },
+    "detailsJson": {
+      "type": "string"
+    },
+    "failed": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "fileBytes": {
+      "type": "string",
+      "format": "int64"
+    },
+    "fileSize": {
+      "type": "string",
+      "format": "int64"
+    },
+    "id": {
+      "type": "string"
+    },
+    "phase": {
+      "type": "string"
+    },
+    "policy": {
+      "type": "string"
+    },
+    "retryOf": {
+      "type": "string"
+    },
+    "skipped": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "sourceId": {
+      "type": "string"
+    },
+    "sourceName": {
+      "type": "string"
+    },
+    "sourcePath": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    },
+    "targetName": {
+      "type": "string"
+    },
+    "targetPath": {
+      "type": "string"
+    },
+    "targetSourceId": {
+      "type": "string"
+    },
+    "taskId": {
+      "type": "string"
+    },
+    "total": {
+      "type": "string",
+      "format": "int64"
+    },
+    "updateTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedMs": {
+      "type": "string",
+      "format": "int64"
+    }
+  }
+}

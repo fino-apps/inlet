@@ -2,93 +2,94 @@ package service
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"encoding/base64"
 	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	pb "github.com/fino-apps/inlet/go/inlet/v1"
-	bolt "go.etcd.io/bbolt"
-	"google.golang.org/protobuf/proto"
+	"github.com/fino-apps/inlet/backend/internal/inlet/domain/model"
+	"github.com/fino-apps/inlet/backend/internal/inlet/domain/repo"
+	"github.com/fino-io/core/go/fino/core"
 )
 
-var (
-	missing = errors.New("记录不存在，请刷新后重试")
-	invalid = errors.New("请检查名称、目录和传输方向")
-	busy    = errors.New("仍有任务使用此数据源，或传输正在进行")
-	denied  = errors.New("请在 DSM 共享文件夹权限中为「系统内部用户」inlet 授予读写权限")
-)
+const historyRetentionDays = 30
 
-type Workspace struct {
-	db        *bolt.DB
-	vault     cipher.AEAD
-	localRoot string
-	wake      chan struct{}
-	stop      context.CancelFunc
-	done      chan struct{}
-	failure   chan error
-	mu        sync.Mutex
-	current   *pb.TransferView
-	bytes     *atomic.Int64
-	cancel    context.CancelFunc
+var transferUpdateMask = []string{
+	"status",
+	"updatedMs",
+	"bytes",
+	"total",
+	"copied",
+	"skipped",
+	"conflicts",
+	"failed",
+	"detailsJson",
+	"current",
+	"phase",
+	"fileSize",
+	"fileBytes",
+	"updateTime",
 }
 
-func Open(ctx context.Context, file, encoded, localRoot string) (*Workspace, error) {
-	key, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || len(key) != 32 {
-		return nil, errors.New("INLET_WEBDAV_CREDENTIAL_KEY must encode 32 bytes")
+type WorkspaceDeps struct {
+	Sources      repo.ISourceRepo
+	Tasks        repo.ITaskRepo
+	Transfers    repo.ITransferRepo
+	Fingerprints repo.IFingerprintRepo
+	Vault        CredentialVault
+	LocalRoot    string
+}
+
+type Workspace struct {
+	sources      repo.ISourceRepo
+	tasks        repo.ITaskRepo
+	transfers    repo.ITransferRepo
+	fingerprints repo.IFingerprintRepo
+	vault        CredentialVault
+	localRoot    string
+	wake         chan struct{}
+	stop         context.CancelFunc
+	done         chan struct{}
+	failure      chan error
+	mu           sync.Mutex
+	current      *model.TransferSnapshot
+	bytes        *atomic.Int64
+	cancel       context.CancelFunc
+}
+
+func NewWorkspace(ctx context.Context, deps WorkspaceDeps) (*Workspace, error) {
+	if deps.Sources == nil || deps.Tasks == nil || deps.Transfers == nil || deps.Fingerprints == nil {
+		return nil, errors.New("workspace repositories are required")
 	}
 
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	vault, err := cipher.NewGCMWithRandomNonce(block)
-	if err != nil {
-		return nil, err
-	}
-
-	db, err := bolt.Open(file, 0600, &bolt.Options{Timeout: time.Second})
-	if err != nil {
-		return nil, err
-	}
-	err = db.Update(func(tx *bolt.Tx) error {
-		if err := initHistory(tx); err != nil {
-			return err
-		}
-		jobs, err := records[pb.TransferView](tx, "active")
-		if err != nil {
-			return err
-		}
-		for _, job := range jobs {
-			if job.Status == "running" {
-				job.Status = "interrupted"
-				job.Details = append(job.Details, "服务中断，请核对目标后重试")
-				if err := saveJob(tx, job); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		db.Close()
-		return nil, err
+	if deps.Vault == nil {
+		return nil, errors.New("credential vault is required")
 	}
 
 	ctx, stop := context.WithCancel(ctx)
 	w := &Workspace{
-		db:        db,
-		vault:     vault,
-		localRoot: localRoot,
-		wake:      make(chan struct{}, 1),
-		stop:      stop,
-		done:      make(chan struct{}),
-		failure:   make(chan error, 1),
+		sources:      deps.Sources,
+		tasks:        deps.Tasks,
+		transfers:    deps.Transfers,
+		fingerprints: deps.Fingerprints,
+		vault:        deps.Vault,
+		localRoot:    deps.LocalRoot,
+		wake:         make(chan struct{}, 1),
+		stop:         stop,
+		done:         make(chan struct{}),
+		failure:      make(chan error, 1),
 	}
+
+	if err := w.recoverInterrupted(ctx); err != nil {
+		stop()
+		return nil, err
+	}
+
+	if err := w.pruneFinished(ctx, false); err != nil {
+		stop()
+		return nil, err
+	}
+
 	go w.worker(ctx)
 	return w, nil
 }
@@ -96,37 +97,133 @@ func Open(ctx context.Context, file, encoded, localRoot string) (*Workspace, err
 func (w *Workspace) Close() error {
 	w.stop()
 	<-w.done
-	return w.db.Close()
+	return nil
 }
 
-func put(tx *bolt.Tx, bucket, id string, m proto.Message) error {
-	data, err := proto.Marshal(m)
+func (w *Workspace) recoverInterrupted(ctx context.Context) error {
+	jobs, err := w.listAllTransfers(ctx)
 	if err != nil {
 		return err
 	}
-	return tx.Bucket([]byte(bucket)).Put([]byte(id), data)
-}
-
-func read(tx *bolt.Tx, bucket, id string, m proto.Message) error {
-	data := tx.Bucket([]byte(bucket)).Get([]byte(id))
-	if data == nil {
-		return missing
-	}
-	return proto.Unmarshal(data, m)
-}
-
-func records[T any, P interface {
-	*T
-	proto.Message
-}](tx *bolt.Tx, bucket string) ([]*T, error) {
-	var result []*T
-	err := tx.Bucket([]byte(bucket)).ForEach(func(_, data []byte) error {
-		item := new(T)
-		if err := proto.Unmarshal(data, P(item)); err != nil {
+	for _, job := range jobs {
+		if job.Status() != "running" {
+			continue
+		}
+		snap := job.Snapshot()
+		snap.Status = "interrupted"
+		details := append(job.Details(), "服务中断，请核对目标后重试")
+		snap.DetailsJson = model.EncodeDetails(details)
+		if err := w.updateTransfer(ctx, &snap); err != nil {
 			return err
 		}
-		result = append(result, item)
+	}
+	return nil
+}
+
+func (w *Workspace) listAllSources(ctx context.Context) ([]*model.Source, error) {
+	var all []*model.Source
+	token := ""
+	for {
+		page, err := w.sources.ListSources(ctx, model.ListSourceQuery{
+			PageSize:       100,
+			PageToken:      token,
+			SkipTotalCount: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page.Items...)
+		if page.NextPageToken == "" {
+			return all, nil
+		}
+		token = page.NextPageToken
+	}
+}
+
+func (w *Workspace) listAllTasks(ctx context.Context) ([]*model.Task, error) {
+	var all []*model.Task
+	token := ""
+	for {
+		page, err := w.tasks.ListTasks(ctx, model.ListTaskQuery{
+			PageSize:       100,
+			PageToken:      token,
+			SkipTotalCount: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page.Items...)
+		if page.NextPageToken == "" {
+			return all, nil
+		}
+		token = page.NextPageToken
+	}
+}
+
+func (w *Workspace) listAllTransfers(ctx context.Context) ([]*model.Transfer, error) {
+	var all []*model.Transfer
+	token := ""
+	for {
+		page, err := w.transfers.ListTransfers(ctx, model.ListTransferQuery{
+			PageSize:       100,
+			PageToken:      token,
+			SkipTotalCount: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page.Items...)
+		if page.NextPageToken == "" {
+			return all, nil
+		}
+		token = page.NextPageToken
+	}
+}
+
+func (w *Workspace) updateTransfer(ctx context.Context, snap *model.TransferSnapshot) error {
+	now := time.Now()
+	snap.UpdatedMs = now.UnixMilli()
+	snap.UpdateTime = core.FromTime(now)
+	return w.transfers.UpdateTransfer(ctx, model.RebuildTransfer(*snap), transferUpdateMask)
+}
+
+func (w *Workspace) pruneFinished(ctx context.Context, all bool) error {
+	jobs, err := w.listAllTransfers(ctx)
+	if err != nil {
+		return err
+	}
+	cutoff := time.Now().AddDate(0, 0, -historyRetentionDays).UnixMilli()
+	for _, job := range jobs {
+		if job.IsActive() {
+			continue
+		}
+		if !all && job.UpdatedMs() >= cutoff {
+			continue
+		}
+		if err := w.transfers.DeleteTransfer(ctx, job.ID()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mapRepoError(err error) error {
+	if err == nil {
 		return nil
-	})
-	return result, err
+	}
+	if core.IsNotFoundError(err) {
+		return model.ErrNotFound
+	}
+	if core.IsAlreadyExistsError(err) {
+		return model.ErrNameConflict
+	}
+	return err
+}
+
+func cloneTransferSnapshot(snap *model.TransferSnapshot) *model.TransferSnapshot {
+	if snap == nil {
+		return nil
+	}
+	cp := *snap
+	return &cp
 }

@@ -46,3 +46,203 @@ func WrapInletRequestMissing(err error, opts ...errorx.Option) error {
 func IsInletRequestMissing(err error) bool {
 	return InletRequestMissing.Is(err)
 }
+
+// requested source, task, transfer, or file was not found
+var InletNotFound = errorx.Define(
+	100061011,
+	"记录不存在，请刷新后重试",
+	errorx.CountInSLA(false),
+	errorx.HTTPStatus(404),
+)
+
+func NewInletNotFound(opts ...errorx.Option) error {
+	return InletNotFound.New(opts...)
+}
+
+func WrapInletNotFound(err error, opts ...errorx.Option) error {
+	return InletNotFound.Wrap(err, opts...)
+}
+
+func IsInletNotFound(err error) bool {
+	return InletNotFound.Is(err)
+}
+
+// request parameters or location failed domain validation
+var InletInvalidArgument = errorx.Define(
+	100061021,
+	"请检查名称、目录和传输方向",
+	errorx.CountInSLA(false),
+	errorx.HTTPStatus(400),
+)
+
+func NewInletInvalidArgument(opts ...errorx.Option) error {
+	return InletInvalidArgument.New(opts...)
+}
+
+func WrapInletInvalidArgument(err error, opts ...errorx.Option) error {
+	return InletInvalidArgument.Wrap(err, opts...)
+}
+
+func IsInletInvalidArgument(err error) bool {
+	return InletInvalidArgument.Is(err)
+}
+
+// resource is referenced by active tasks or transfers
+var InletBusy = errorx.Define(
+	100061031,
+	"仍有任务使用此数据源，或传输正在进行",
+	errorx.CountInSLA(false),
+	errorx.HTTPStatus(409),
+)
+
+func NewInletBusy(opts ...errorx.Option) error {
+	return InletBusy.New(opts...)
+}
+
+func WrapInletBusy(err error, opts ...errorx.Option) error {
+	return InletBusy.Wrap(err, opts...)
+}
+
+func IsInletBusy(err error) bool {
+	return InletBusy.Is(err)
+}
+
+// target file or directory already exists
+var InletConflict = errorx.Define(
+	100061032,
+	"同名文件或目录已存在",
+	errorx.CountInSLA(false),
+	errorx.HTTPStatus(409),
+)
+
+func NewInletConflict(opts ...errorx.Option) error {
+	return InletConflict.New(opts...)
+}
+
+func WrapInletConflict(err error, opts ...errorx.Option) error {
+	return InletConflict.Wrap(err, opts...)
+}
+
+func IsInletConflict(err error) bool {
+	return InletConflict.Is(err)
+}
+
+// source or task name is already in use
+var InletNameConflict = errorx.Define(
+	100061033,
+	"名称已被使用，请更换名称",
+	errorx.CountInSLA(false),
+	errorx.HTTPStatus(409),
+)
+
+func NewInletNameConflict(opts ...errorx.Option) error {
+	return InletNameConflict.New(opts...)
+}
+
+func WrapInletNameConflict(err error, opts ...errorx.Option) error {
+	return InletNameConflict.Wrap(err, opts...)
+}
+
+func IsInletNameConflict(err error) bool {
+	return InletNameConflict.Is(err)
+}
+
+// permission denied accessing local DSM shared folder
+var InletPermissionDenied = errorx.Define(
+	100061041,
+	"请在 DSM 共享文件夹权限中为「系统内部用户」inlet 授予读写权限",
+	errorx.CountInSLA(false),
+	errorx.HTTPStatus(403),
+)
+
+func NewInletPermissionDenied(opts ...errorx.Option) error {
+	return InletPermissionDenied.New(opts...)
+}
+
+func WrapInletPermissionDenied(err error, opts ...errorx.Option) error {
+	return InletPermissionDenied.Wrap(err, opts...)
+}
+
+func IsInletPermissionDenied(err error) bool {
+	return InletPermissionDenied.Is(err)
+}
+
+// password must be re-entered when changing WebDAV URL or username
+var InletPasswordRequired = errorx.Define(
+	100061042,
+	"更改地址或账号时请重新输入密码",
+	errorx.CountInSLA(false),
+	errorx.HTTPStatus(400),
+)
+
+func NewInletPasswordRequired(opts ...errorx.Option) error {
+	return InletPasswordRequired.New(opts...)
+}
+
+func WrapInletPasswordRequired(err error, opts ...errorx.Option) error {
+	return InletPasswordRequired.Wrap(err, opts...)
+}
+
+func IsInletPasswordRequired(err error) bool {
+	return InletPasswordRequired.Is(err)
+}
+
+// task source or target changed since the transfer job was created
+var InletTaskLocationChanged = errorx.Define(
+	100061043,
+	"任务目录已变更，请从任务列表重新运行",
+	errorx.CountInSLA(false),
+	errorx.HTTPStatus(400),
+)
+
+func NewInletTaskLocationChanged(opts ...errorx.Option) error {
+	return InletTaskLocationChanged.New(opts...)
+}
+
+func WrapInletTaskLocationChanged(err error, opts ...errorx.Option) error {
+	return InletTaskLocationChanged.Wrap(err, opts...)
+}
+
+func IsInletTaskLocationChanged(err error) bool {
+	return InletTaskLocationChanged.Is(err)
+}
+
+// WebDAV credential key could not decrypt stored secret
+var InletCredentialKeyInvalid = errorx.Define(
+	100061051,
+	"连接密钥无效，请恢复原密钥",
+	errorx.CountInSLA(true),
+	errorx.HTTPStatus(500),
+)
+
+func NewInletCredentialKeyInvalid(opts ...errorx.Option) error {
+	return InletCredentialKeyInvalid.New(opts...)
+}
+
+func WrapInletCredentialKeyInvalid(err error, opts ...errorx.Option) error {
+	return InletCredentialKeyInvalid.Wrap(err, opts...)
+}
+
+func IsInletCredentialKeyInvalid(err error) bool {
+	return InletCredentialKeyInvalid.Is(err)
+}
+
+// unexpected internal error during inlet operation
+var InletOperationFailed = errorx.Define(
+	100061052,
+	"操作失败，请稍后重试",
+	errorx.CountInSLA(true),
+	errorx.HTTPStatus(500),
+)
+
+func NewInletOperationFailed(opts ...errorx.Option) error {
+	return InletOperationFailed.New(opts...)
+}
+
+func WrapInletOperationFailed(err error, opts ...errorx.Option) error {
+	return InletOperationFailed.Wrap(err, opts...)
+}
+
+func IsInletOperationFailed(err error) bool {
+	return InletOperationFailed.Is(err)
+}

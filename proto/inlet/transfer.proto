@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package inlet;
+
+import "fino/core/time.proto";
+import "fino/options.proto";
+
+option go_package = "github.com/fino-apps/inlet/go/inlet;inlet";
+
+// 传输作业模型，记录单次文件传输或同步任务的执行状态与进度。
+message Transfer {
+  option (fino.model) = {generate: true services: "InletService"};
+
+  string id = 1 [(fino.db) = {len: 36 comment: "主键（UUIDv7，按时间有序）"}];
+  string task_id = 2 [(fino.db) = {len: 36 index: "idx_transfer_task_id" default: "" comment: "关联的任务 ID，手动传输为空"}];
+  string source_id = 3 [(fino.db) = {len: 255 comment: "源数据源 ID"}];
+  string source_path = 4 [(fino.db) = {len: 1024 comment: "源相对路径"}];
+  string target_source_id = 5 [(fino.db) = {len: 255 comment: "目标数据源 ID"}];
+  string target_path = 6 [(fino.db) = {len: 1024 comment: "目标相对路径"}];
+  string status = 7 [(fino.db) = {len: 32 index: "idx_transfer_status" default: "queued" comment: "状态：queued/running/done/conflict/failed/canceled/interrupted"}];
+  int64 updated_ms = 8 [(fino.db) = {index: "idx_transfer_updated_ms" default: "0" comment: "业务更新时间（Unix 毫秒）"}];
+  int64 bytes = 9 [(fino.db) = {default: "0" comment: "已传输字节数"}];
+  int64 total = 10 [(fino.db) = {default: "0" comment: "预计总字节数"}];
+  int32 copied = 11 [(fino.db) = {default: "0" comment: "已复制文件数"}];
+  int32 skipped = 12 [(fino.db) = {default: "0" comment: "已跳过文件数"}];
+  int32 conflicts = 13 [(fino.db) = {default: "0" comment: "冲突文件数"}];
+  int32 failed = 14 [(fino.db) = {default: "0" comment: "失败文件数"}];
+  string details_json = 15 [(fino.db) = {default: "[]" comment: "错误或冲突明细字符串数组的 JSON 序列化"}];
+  string current = 16 [(fino.db) = {len: 1024 default: "" comment: "当前正在处理的文件路径"}];
+  string source_name = 17 [(fino.db) = {len: 128 default: "" comment: "源数据源名称快照"}];
+  string target_name = 18 [(fino.db) = {len: 128 default: "" comment: "目标数据源名称快照"}];
+  string policy = 19 [(fino.db) = {len: 32 default: "preserve" comment: "冲突策略：preserve/resume"}];
+  string retry_of = 20 [(fino.db) = {len: 36 default: "" comment: "重试来源的传输作业 ID"}];
+  string phase = 21 [(fino.db) = {len: 32 default: "" comment: "当前阶段：scan/verify_local/verify_remote/transfer"}];
+  int64 file_size = 22 [(fino.db) = {default: "0" comment: "当前文件大小（字节）"}];
+  int64 file_bytes = 23 [(fino.db) = {default: "0" comment: "当前文件已处理字节数"}];
+
+  fino.core.Timestamp create_time = 98 [(fino.db) = {comment: "创建时间"}];
+  fino.core.Timestamp update_time = 99 [(fino.db) = {comment: "最后更新时间"}];
+}

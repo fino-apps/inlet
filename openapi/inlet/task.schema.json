@@ -1,0 +1,33 @@
+{
+  "title": "inlet.Task",
+  "description": "同步任务模型，保存源目录与目标目录的映射关系。",
+  "type": "object",
+  "properties": {
+    "createTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "id": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "sourceId": {
+      "type": "string"
+    },
+    "sourcePath": {
+      "type": "string"
+    },
+    "targetPath": {
+      "type": "string"
+    },
+    "targetSourceId": {
+      "type": "string"
+    },
+    "updateTime": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

@@ -2,25 +2,25 @@ package app
 
 import (
 	"context"
-	"strings"
-
-	"github.com/fino-io/finokit/logs"
 
 	// this service api
+	"github.com/fino-apps/inlet/backend/internal/inlet/app/mapper"
+	"github.com/fino-apps/inlet/backend/internal/inlet/domain/model"
 	"github.com/fino-apps/inlet/backend/internal/inlet/domain/service"
 	"github.com/fino-apps/inlet/backend/pkg/errcode"
 	pb "github.com/fino-apps/inlet/go/inlet/v1"
 	"github.com/fino-io/core/go/fino/core"
+	"github.com/fino-io/finokit/logs"
 )
 
 type ServiceDeps struct {
-	Workspace *service.Workspace
+	Workspace service.IInletService
 }
 
 type inletServer struct {
 	pb.UnimplementedInletServiceServer
 
-	workspace *service.Workspace
+	workspace service.IInletService
 }
 
 // NewService wires the generated transport server to the application service.
@@ -38,8 +38,12 @@ func (s inletServer) GetWorkspace(ctx context.Context, in *pb.GetWorkspaceReques
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	result, err := s.workspace.Overview()
-	return result, publicError(err)
+	result, err := s.workspace.Overview(ctx)
+	if err != nil {
+		return nil, mapError(ctx, "get_workspace", err)
+	}
+
+	return mapper.ToWorkspaceView(result), nil
 }
 
 // SaveRoot implements Interface. fino:req-fields 1=Path
@@ -50,7 +54,12 @@ func (s inletServer) SaveRoot(ctx context.Context, in *pb.SaveRootRequest) (*cor
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	return &core.Null{}, publicError(s.workspace.AddRoot(in.Path))
+	if err := s.workspace.AddRoot(ctx, in.GetPath()); err != nil {
+		return nil, mapError(ctx, "save_root", err)
+	}
+
+	logs.Ctx(ctx).Infow("root saved", "path", in.GetPath())
+	return &core.Null{}, nil
 }
 
 // SaveConnection implements Interface. fino:req-fields 1=Id,2=Name,3=Url,4=Username,5=Password
@@ -61,12 +70,19 @@ func (s inletServer) SaveConnection(ctx context.Context, in *pb.SaveConnectionRe
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	return &core.Null{}, publicError(s.workspace.Connect(ctx, &pb.SourceView{
-		Id:       in.Id,
-		Name:     strings.TrimSpace(in.Name),
-		Url:      strings.TrimSpace(in.Url),
-		Username: in.Username,
-	}, in.Password))
+	err := s.workspace.Connect(ctx, model.ConnectInput{
+		ID:       in.GetId(),
+		Name:     in.GetName(),
+		URL:      in.GetUrl(),
+		Username: in.GetUsername(),
+		Password: in.GetPassword(),
+	})
+	if err != nil {
+		return nil, mapError(ctx, "save_connection", err)
+	}
+
+	logs.Ctx(ctx).Infow("connection saved", "source_id", in.GetId(), "name", in.GetName())
+	return &core.Null{}, nil
 }
 
 // RemoveSource implements Interface. fino:req-fields 1=Id
@@ -77,7 +93,12 @@ func (s inletServer) RemoveSource(ctx context.Context, in *pb.RemoveSourceReques
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	return &core.Null{}, publicError(s.workspace.Remove(in.Id))
+	if err := s.workspace.Remove(ctx, in.GetId()); err != nil {
+		return nil, mapError(ctx, "remove_source", err)
+	}
+
+	logs.Ctx(ctx).Infow("source removed", "source_id", in.GetId())
+	return &core.Null{}, nil
 }
 
 // ListFiles implements Interface. fino:req-fields 1=Location
@@ -88,8 +109,14 @@ func (s inletServer) ListFiles(ctx context.Context, in *pb.ListFilesRequest) (*p
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	result, err := s.workspace.Files(ctx, in.Location)
-	return result, publicError(err)
+	files, err := s.workspace.Files(ctx, mapper.ToModelLocation(in.GetLocation()))
+	if err != nil {
+		return nil, mapError(ctx, "list_files", err)
+	}
+
+	return &pb.ListFilesResponse{
+		Files: mapper.ToFileViews(files),
+	}, nil
 }
 
 // CreateFolder implements Interface. fino:req-fields 1=Location
@@ -100,7 +127,12 @@ func (s inletServer) CreateFolder(ctx context.Context, in *pb.CreateFolderReques
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	return &core.Null{}, publicError(s.workspace.Create(ctx, in.Location))
+	if err := s.workspace.Create(ctx, mapper.ToModelLocation(in.GetLocation())); err != nil {
+		return nil, mapError(ctx, "create_folder", err)
+	}
+
+	logs.Ctx(ctx).Infow("folder created")
+	return &core.Null{}, nil
 }
 
 // RenameFile implements Interface. fino:req-fields 1=Location,2=Name
@@ -111,7 +143,12 @@ func (s inletServer) RenameFile(ctx context.Context, in *pb.RenameFileRequest) (
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	return &core.Null{}, publicError(s.workspace.Rename(ctx, in.Location, in.Name))
+	if err := s.workspace.Rename(ctx, mapper.ToModelLocation(in.GetLocation()), in.GetName()); err != nil {
+		return nil, mapError(ctx, "rename_file", err)
+	}
+
+	logs.Ctx(ctx).Infow("file renamed")
+	return &core.Null{}, nil
 }
 
 // DeleteFile implements Interface. fino:req-fields 1=Location
@@ -122,7 +159,12 @@ func (s inletServer) DeleteFile(ctx context.Context, in *pb.DeleteFileRequest) (
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	return &core.Null{}, publicError(s.workspace.Delete(ctx, in.Location))
+	if err := s.workspace.Delete(ctx, mapper.ToModelLocation(in.GetLocation())); err != nil {
+		return nil, mapError(ctx, "delete_file", err)
+	}
+
+	logs.Ctx(ctx).Infow("file deleted")
+	return &core.Null{}, nil
 }
 
 // SaveTask implements Interface. fino:req-fields 1=Id,2=Name,3=Source,4=Target
@@ -133,12 +175,18 @@ func (s inletServer) SaveTask(ctx context.Context, in *pb.SaveTaskRequest) (*cor
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	return &core.Null{}, publicError(s.workspace.SaveTask(&pb.TaskView{
-		Id:     in.Id,
-		Name:   strings.TrimSpace(in.Name),
-		Source: in.Source,
-		Target: in.Target,
-	}))
+	err := s.workspace.SaveTask(ctx, model.TaskInput{
+		ID:     in.GetId(),
+		Name:   in.GetName(),
+		Source: mapper.ToModelLocation(in.GetSource()),
+		Target: mapper.ToModelLocation(in.GetTarget()),
+	})
+	if err != nil {
+		return nil, mapError(ctx, "save_task", err)
+	}
+
+	logs.Ctx(ctx).Infow("task saved", "task_id", in.GetId(), "name", in.GetName())
+	return &core.Null{}, nil
 }
 
 // DeleteTask implements Interface. fino:req-fields 1=Id
@@ -149,7 +197,12 @@ func (s inletServer) DeleteTask(ctx context.Context, in *pb.DeleteTaskRequest) (
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	return &core.Null{}, publicError(s.workspace.DeleteTask(in.Id))
+	if err := s.workspace.DeleteTask(ctx, in.GetId()); err != nil {
+		return nil, mapError(ctx, "delete_task", err)
+	}
+
+	logs.Ctx(ctx).Infow("task deleted", "task_id", in.GetId())
+	return &core.Null{}, nil
 }
 
 // RunTask implements Interface. fino:req-fields 1=Id
@@ -160,7 +213,12 @@ func (s inletServer) RunTask(ctx context.Context, in *pb.RunTaskRequest) (*core.
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	return &core.Null{}, publicError(s.workspace.Enqueue(in.Id, nil, nil))
+	if err := s.workspace.Enqueue(ctx, in.GetId(), nil, model.Location{}); err != nil {
+		return nil, mapError(ctx, "run_task", err)
+	}
+
+	logs.Ctx(ctx).Infow("task queued", "task_id", in.GetId())
+	return &core.Null{}, nil
 }
 
 // EnqueueTransfer implements Interface. fino:req-fields 1=Sources,2=Target
@@ -171,7 +229,18 @@ func (s inletServer) EnqueueTransfer(ctx context.Context, in *pb.EnqueueTransfer
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	return &core.Null{}, publicError(s.workspace.Enqueue("", in.Sources, in.Target))
+	err := s.workspace.Enqueue(
+		ctx,
+		"",
+		mapper.ToModelLocations(in.GetSources()),
+		mapper.ToModelLocation(in.GetTarget()),
+	)
+	if err != nil {
+		return nil, mapError(ctx, "enqueue_transfer", err)
+	}
+
+	logs.Ctx(ctx).Infow("transfer queued", "count", len(in.GetSources()))
+	return &core.Null{}, nil
 }
 
 // ListTransfers implements Interface. fino:req-fields 1=Before,2=TaskId,3=Limit
@@ -182,8 +251,12 @@ func (s inletServer) ListTransfers(ctx context.Context, in *pb.ListTransfersRequ
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	result, err := s.workspace.Transfers(in.Before, in.TaskId, int(in.Limit))
-	return result, publicError(err)
+	result, err := s.workspace.Transfers(ctx, in.GetBefore(), in.GetTaskId(), int(in.GetLimit()))
+	if err != nil {
+		return nil, mapError(ctx, "list_transfers", err)
+	}
+
+	return mapper.ToListTransfersResponse(result), nil
 }
 
 // CancelTransfer implements Interface. fino:req-fields 1=Id
@@ -194,7 +267,12 @@ func (s inletServer) CancelTransfer(ctx context.Context, in *pb.CancelTransferRe
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	return &core.Null{}, publicError(s.workspace.Cancel(in.Id))
+	if err := s.workspace.Cancel(ctx, in.GetId()); err != nil {
+		return nil, mapError(ctx, "cancel_transfer", err)
+	}
+
+	logs.Ctx(ctx).Infow("transfer canceled", "transfer_id", in.GetId())
+	return &core.Null{}, nil
 }
 
 // RetryTransfer implements Interface. fino:req-fields 1=Id
@@ -205,7 +283,12 @@ func (s inletServer) RetryTransfer(ctx context.Context, in *pb.RetryTransferRequ
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	return &core.Null{}, publicError(s.workspace.Retry(in.Id))
+	if err := s.workspace.Retry(ctx, in.GetId()); err != nil {
+		return nil, mapError(ctx, "retry_transfer", err)
+	}
+
+	logs.Ctx(ctx).Infow("transfer retried", "transfer_id", in.GetId())
+	return &core.Null{}, nil
 }
 
 // ClearTransfer implements Interface. fino:req-fields 1=Id,2=Finished
@@ -216,5 +299,10 @@ func (s inletServer) ClearTransfer(ctx context.Context, in *pb.ClearTransferRequ
 		return nil, errcode.NewInletRequestMissing()
 	}
 
-	return &core.Null{}, publicError(s.workspace.Clear(in.Id, in.Finished))
+	if err := s.workspace.Clear(ctx, in.GetId(), in.GetFinished()); err != nil {
+		return nil, mapError(ctx, "clear_transfer", err)
+	}
+
+	logs.Ctx(ctx).Infow("transfer cleared", "transfer_id", in.GetId(), "finished", in.GetFinished())
+	return &core.Null{}, nil
 }

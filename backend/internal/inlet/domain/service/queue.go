@@ -2,74 +2,109 @@ package service
 
 import (
 	"context"
-	"errors"
 	"path"
+	"slices"
+	"time"
 
+	"github.com/fino-apps/inlet/backend/internal/inlet/domain/model"
 	"github.com/fino-apps/inlet/backend/internal/inlet/infra/webdav"
-	pb "github.com/fino-apps/inlet/go/inlet/v1"
-	"github.com/google/uuid"
-	bolt "go.etcd.io/bbolt"
-	"google.golang.org/protobuf/proto"
 )
 
-func (w *Workspace) Enqueue(taskID string, sources []*pb.Location, to *pb.Location) error {
-	err := w.db.Update(func(tx *bolt.Tx) error {
-		if taskID != "" {
-			var task pb.TaskView
-			if err := read(tx, "tasks", taskID, &task); err != nil {
-				return err
-			}
-
-			if err := taskIdle(tx, taskID); err != nil {
-				return err
-			}
-			return enqueue(tx, taskID, task.Source, task.Target, "", "preserve")
+func (w *Workspace) Enqueue(ctx context.Context, taskID string, sources []model.Location, to model.Location) error {
+	if taskID != "" {
+		task, err := w.tasks.GetTask(ctx, model.TaskID(taskID))
+		if err != nil {
+			return mapRepoError(err)
 		}
 
-		if len(sources) == 0 || !webdav.ValidPath(to.GetPath()) {
-			return invalid
+		if err := w.taskIdle(ctx, taskID); err != nil {
+			return err
 		}
-		for _, from := range sources {
-			if from == nil || from.Path == "." {
-				return invalid
-			}
-			target := &pb.Location{
-				SourceId: to.SourceId,
-				Path:     path.Join(to.Path, path.Base(from.Path)),
-			}
-			if err := enqueue(tx, "", from, target, "", "preserve"); err != nil {
-				return err
-			}
+
+		from := model.Location{
+			SourceID: task.SourceId(),
+			Path:     task.SourcePath(),
 		}
-		return nil
-	})
-	if err == nil {
+		target := model.Location{
+			SourceID: task.TargetSourceId(),
+			Path:     task.TargetPath(),
+		}
+		if err := w.enqueue(ctx, taskID, from, target, "", "preserve"); err != nil {
+			return err
+		}
 		w.notify()
+		return nil
 	}
-	return err
+
+	if len(sources) == 0 || !webdav.ValidPath(to.Path) {
+		return model.ErrInvalid
+	}
+
+	type pendingJob struct {
+		from   model.Location
+		target model.Location
+		src    *model.Source
+		dst    *model.Source
+	}
+
+	pending := make([]pendingJob, 0, len(sources))
+	for _, from := range sources {
+		if from.Path == "" || from.Path == "." {
+			return model.ErrInvalid
+		}
+		target := model.Location{
+			SourceID: to.SourceID,
+			Path:     path.Join(to.Path, path.Base(from.Path)),
+		}
+		a, b, err := w.pair(ctx, from, target)
+		if err != nil {
+			return err
+		}
+		pending = append(pending, pendingJob{
+			from:   from,
+			target: target,
+			src:    a,
+			dst:    b,
+		})
+	}
+
+	for _, item := range pending {
+		if err := w.createQueuedJob(ctx, "", item.from, item.target, item.src.Name(), item.dst.Name(), "", "preserve"); err != nil {
+			return err
+		}
+	}
+	w.notify()
+	return nil
 }
 
-func enqueue(tx *bolt.Tx, taskID string, from, to *pb.Location, retryOf, policy string) error {
-	a, b, err := pair(tx, from, to)
+func (w *Workspace) enqueue(ctx context.Context, taskID string, from, to model.Location, retryOf, policy string) error {
+	a, b, err := w.pair(ctx, from, to)
 	if err != nil {
 		return err
 	}
-	id, err := uuid.NewV7()
-	if err != nil {
-		return err
-	}
+	return w.createQueuedJob(ctx, taskID, from, to, a.Name(), b.Name(), retryOf, policy)
+}
 
-	return saveJob(tx, &pb.TransferView{
-		Id:         id.String(),
-		TaskId:     taskID,
-		Source:     from,
-		Target:     to,
-		SourceName: a.Name,
-		TargetName: b.Name,
-		Status:     "queued",
-		Policy:     policy,
-		RetryOf:    retryOf,
+func (w *Workspace) createQueuedJob(ctx context.Context, taskID string, from, to model.Location, sourceName, targetName, retryOf, policy string) error {
+	job, err := model.NewTransfer(model.CreateTransferInput{
+		TaskId:         taskID,
+		SourceId:       from.SourceID,
+		SourcePath:     from.Path,
+		TargetSourceId: to.SourceID,
+		TargetPath:     to.Path,
+		Status:         "queued",
+		UpdatedMs:      time.Now().UnixMilli(),
+		DetailsJson:    "[]",
+		SourceName:     sourceName,
+		TargetName:     targetName,
+		Policy:         policy,
+		RetryOf:        retryOf,
 	})
+	if err != nil {
+		return err
+	}
+	_, err = w.transfers.CreateTransfer(ctx, job)
+	return mapRepoError(err)
 }
 
 func (w *Workspace) notify() {
@@ -79,88 +114,109 @@ func (w *Workspace) notify() {
 	}
 }
 
-func (w *Workspace) Cancel(id string) error {
+func (w *Workspace) Cancel(ctx context.Context, id string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.current != nil && w.current.Id == id {
+
+	if w.current != nil && string(w.current.ID) == id {
 		w.cancel()
 		return nil
 	}
-	return w.db.Update(func(tx *bolt.Tx) error {
-		var j pb.TransferView
-		if err := read(tx, "jobs", id, &j); err != nil {
-			return err
-		}
-		if j.Status != "queued" {
-			return invalid
-		}
-		j.Status = "canceled"
-		return saveJob(tx, &j)
-	})
-}
 
-func (w *Workspace) Retry(id string) error {
-	err := w.db.Update(func(tx *bolt.Tx) error {
-		var j pb.TransferView
-		if err := read(tx, "jobs", id, &j); err != nil {
-			return err
-		}
-
-		if active(&j) || j.Status == "done" {
-			return invalid
-		}
-		if j.TaskId != "" {
-			if err := taskIdle(tx, j.TaskId); err != nil {
-				return err
-			}
-			var t pb.TaskView
-			if err := read(tx, "tasks", j.TaskId, &t); err != nil {
-				return err
-			}
-
-			if !proto.Equal(j.Source, t.Source) || !proto.Equal(j.Target, t.Target) {
-				return errors.New("任务目录已变更，请从任务列表重新运行")
-			}
-		}
-
-		policy := j.Policy
-		if j.Status != "conflict" && j.TaskId == "" {
-			policy = "resume"
-		}
-
-		return enqueue(tx, j.TaskId, j.Source, j.Target, j.Id, policy)
-	})
-	if err == nil {
-		w.notify()
+	job, err := w.transfers.GetTransfer(ctx, model.TransferID(id))
+	if err != nil {
+		return mapRepoError(err)
 	}
-	return err
+
+	if job.Status() != "queued" {
+		return model.ErrInvalid
+	}
+
+	snap := job.Snapshot()
+	snap.Status = "canceled"
+	return mapRepoError(w.updateTransfer(ctx, &snap))
 }
 
-func (w *Workspace) next(ctx context.Context) (*pb.TransferView, context.Context, error) {
+func (w *Workspace) Retry(ctx context.Context, id string) error {
+	j, err := w.transfers.GetTransfer(ctx, model.TransferID(id))
+	if err != nil {
+		return mapRepoError(err)
+	}
+
+	if j.IsActive() || j.Status() == "done" {
+		return model.ErrInvalid
+	}
+
+	from := model.Location{
+		SourceID: j.SourceId(),
+		Path:     j.SourcePath(),
+	}
+	to := model.Location{
+		SourceID: j.TargetSourceId(),
+		Path:     j.TargetPath(),
+	}
+
+	if j.TaskId() != "" {
+		if err := w.taskIdle(ctx, j.TaskId()); err != nil {
+			return err
+		}
+
+		t, err := w.tasks.GetTask(ctx, model.TaskID(j.TaskId()))
+		if err != nil {
+			return mapRepoError(err)
+		}
+
+		taskSource := model.Location{
+			SourceID: t.SourceId(),
+			Path:     t.SourcePath(),
+		}
+		taskTarget := model.Location{
+			SourceID: t.TargetSourceId(),
+			Path:     t.TargetPath(),
+		}
+		if !from.Equal(taskSource) || !to.Equal(taskTarget) {
+			return model.ErrTaskLocationChanged
+		}
+	}
+
+	policy := j.Policy()
+	if j.Status() != "conflict" && j.TaskId() == "" {
+		policy = "resume"
+	}
+
+	if err := w.enqueue(ctx, j.TaskId(), from, to, string(j.ID()), policy); err != nil {
+		return err
+	}
+	w.notify()
+	return nil
+}
+
+func (w *Workspace) next(ctx context.Context) (*model.TransferSnapshot, context.Context, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	var job *pb.TransferView
-	err := w.db.Update(func(tx *bolt.Tx) error {
-		c := tx.Bucket([]byte("active")).Cursor()
-		for k, v := c.First(); k != nil; k, v = c.Next() {
-			var j pb.TransferView
-			if err := proto.Unmarshal(v, &j); err != nil {
-				return err
-			}
-			if j.Status == "queued" {
-				j.Status = "running"
-				j.Phase = "scan"
-				job = &j
-				return saveJob(tx, job)
-			}
-		}
-		return nil
-	})
-	if err == nil && job != nil {
-		ctx, w.cancel = context.WithCancel(ctx)
-		w.current = proto.CloneOf(job)
+
+	jobs, err := w.listAllTransfers(ctx)
+	if err != nil {
+		return nil, ctx, err
 	}
-	return job, ctx, err
+
+	// ListTransfers returns newest first; process queued jobs in FIFO order.
+	slices.Reverse(jobs)
+	for _, j := range jobs {
+		if j.Status() != "queued" {
+			continue
+		}
+		snap := j.Snapshot()
+		snap.Status = "running"
+		snap.Phase = "scan"
+		if err := w.updateTransfer(ctx, &snap); err != nil {
+			return nil, ctx, err
+		}
+		ctx, w.cancel = context.WithCancel(ctx)
+		w.current = cloneTransferSnapshot(&snap)
+		return &snap, ctx, nil
+	}
+	return nil, ctx, nil
 }
 
 func (w *Workspace) Failure() <-chan error {
@@ -169,6 +225,7 @@ func (w *Workspace) Failure() <-chan error {
 
 func (w *Workspace) worker(ctx context.Context) {
 	defer close(w.done)
+
 	for ctx.Err() == nil {
 		job, run, err := w.next(ctx)
 		if err != nil {
@@ -185,11 +242,17 @@ func (w *Workspace) worker(ctx context.Context) {
 			continue
 		}
 
+		var details []string
+		if existing := model.RebuildTransfer(*job).Details(); len(existing) > 0 {
+			details = existing
+		}
 		r := transfer{
 			job:       job,
+			details:   details,
 			workspace: w,
 		}
 		r.execute(run)
+		job.DetailsJson = model.EncodeDetails(r.details)
 
 		w.mu.Lock()
 		switch {
@@ -207,7 +270,10 @@ func (w *Workspace) worker(ctx context.Context) {
 		w.cancel()
 		w.current = nil
 		w.bytes = nil
-		err = w.db.Update(func(tx *bolt.Tx) error { return saveJob(tx, job) })
+		err = w.updateTransfer(context.Background(), job)
+		if err == nil && !model.RebuildTransfer(*job).IsActive() {
+			err = w.pruneFinished(context.Background(), false)
+		}
 		w.mu.Unlock()
 		if err != nil {
 			w.failure <- err

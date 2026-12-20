@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -11,9 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fino-apps/inlet/backend/internal/inlet/domain/model"
+	inforepo "github.com/fino-apps/inlet/backend/internal/inlet/infra/repo"
+	"github.com/fino-apps/inlet/backend/internal/inlet/infra/vault"
 	clientdav "github.com/fino-apps/inlet/backend/internal/inlet/infra/webdav"
-	pb "github.com/fino-apps/inlet/go/inlet/v1"
-	bolt "go.etcd.io/bbolt"
+	"github.com/fino-io/core/go/fino/core"
+	"github.com/fino-io/finokit/pagination"
 	"golang.org/x/net/webdav"
 )
 
@@ -24,18 +28,35 @@ func check(t *testing.T, err error) {
 	}
 }
 
-func waitJob(t *testing.T, w *Workspace, status string) *pb.TransferView {
+func newTestDeps(t *testing.T, localRoot string) WorkspaceDeps {
+	t.Helper()
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	codec, err := pagination.NewCursorCodecFromBase64(key)
+	check(t, err)
+	v, err := vault.NewAESGCMVault(key)
+	check(t, err)
+	return WorkspaceDeps{
+		Sources:      inforepo.NewMemorySourceRepo(codec),
+		Tasks:        inforepo.NewMemoryTaskRepo(codec),
+		Transfers:    inforepo.NewMemoryTransferRepo(codec),
+		Fingerprints: inforepo.NewMemoryFingerprintRepo(codec),
+		Vault:        v,
+		LocalRoot:    localRoot,
+	}
+}
+
+func waitJob(t *testing.T, ctx context.Context, w *Workspace, status string) *model.Transfer {
 	t.Helper()
 	for range 500 {
-		view, err := w.Transfers("", "", 0)
+		view, err := w.Transfers(ctx, "", "", 0)
 		check(t, err)
 		if len(view.Transfers) > 0 {
 			j := view.Transfers[0]
-			if j.Status == status {
+			if j.Status() == status {
 				return j
 			}
-			if !active(j) {
-				t.Fatalf("expected %s, got %v", status, j)
+			if !j.IsActive() {
+				t.Fatalf("expected %s, got %s", status, j.Status())
 			}
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -44,12 +65,37 @@ func waitJob(t *testing.T, w *Workspace, status string) *pb.TransferView {
 	return nil
 }
 
+func findSourceID(t *testing.T, ctx context.Context, w *Workspace, name string) string {
+	t.Helper()
+	overview, err := w.Overview(ctx)
+	check(t, err)
+	for _, item := range overview.Sources {
+		if item.Source.Name() == name {
+			return string(item.Source.ID())
+		}
+	}
+	t.Fatalf("source %q not found", name)
+	return ""
+}
+
+func findTaskID(t *testing.T, ctx context.Context, w *Workspace, name string) string {
+	t.Helper()
+	overview, err := w.Overview(ctx)
+	check(t, err)
+	for _, task := range overview.Tasks {
+		if task.Name() == name {
+			return string(task.ID())
+		}
+	}
+	t.Fatalf("task %q not found", name)
+	return ""
+}
+
 func TestWorkspace(t *testing.T) {
 	local, remote := t.TempDir(), t.TempDir()
 	local, resolveErr := filepath.EvalSymlinks(local)
 	check(t, resolveErr)
-	db := filepath.Join(t.TempDir(), "state.db")
-	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+
 	ctx := t.Context()
 	var gets atomic.Int32
 	handler := &webdav.Handler{
@@ -68,70 +114,86 @@ func TestWorkspace(t *testing.T) {
 	}))
 	defer server.Close()
 
-	w, err := Open(ctx, db, key, local)
+	deps := newTestDeps(t, local)
+	w, err := NewWorkspace(ctx, deps)
 	check(t, err)
 	defer func() { w.Close() }()
-	check(t, w.AddRoot(local))
-	if w.AddRoot(remote) == nil {
+
+	check(t, w.AddRoot(ctx, local))
+	if w.AddRoot(ctx, remote) == nil {
 		t.Fatal("accepted unlisted path")
 	}
-	src := &pb.SourceView{
+
+	check(t, w.Connect(ctx, model.ConnectInput{
 		Name:     "cloud",
 		Username: "user",
-		Url:      server.URL,
-	}
-	check(t, w.Connect(ctx, src, "password"))
-	check(t, w.Connect(ctx, src, ""))
-	nas := &pb.Location{
-		SourceId: "nas:" + local,
+		URL:      server.URL,
+		Password: "password",
+	}))
+	cloudID := findSourceID(t, ctx, w, "cloud")
+	check(t, w.Connect(ctx, model.ConnectInput{
+		ID:       cloudID,
+		Name:     "cloud",
+		Username: "user",
+		URL:      server.URL,
+	}))
+
+	nasLoc := model.Location{
+		SourceID: "nas:" + local,
 		Path:     ".",
 	}
-	cloud := &pb.Location{
-		SourceId: src.Id,
+	cloudLoc := model.Location{
+		SourceID: cloudID,
 		Path:     ".",
 	}
-	file := &pb.Location{
-		SourceId: nas.SourceId,
+	fileLoc := model.Location{
+		SourceID: nasLoc.SourceID,
 		Path:     "照片.txt",
 	}
-	if w.Delete(ctx, nas) == nil || w.Rename(ctx, file, "../escape") == nil {
+	if w.Delete(ctx, nasLoc) == nil || w.Rename(ctx, fileLoc, "../escape") == nil {
 		t.Fatal("unsafe mutation accepted")
 	}
-	check(t, os.WriteFile(filepath.Join(local, file.Path), []byte("hello"), 0600))
-	check(t, w.Enqueue("", []*pb.Location{file}, cloud))
-	if j := waitJob(t, w, "done"); j.Bytes != 5 || j.Copied != 1 {
-		t.Fatal(j)
+
+	check(t, os.WriteFile(filepath.Join(local, fileLoc.Path), []byte("hello"), 0600))
+	check(t, w.Enqueue(ctx, "", []model.Location{fileLoc}, cloudLoc))
+	if j := waitJob(t, ctx, w, "done"); j.Bytes() != 5 || j.Copied() != 1 {
+		t.Fatalf("unexpected job result: bytes=%d copied=%d", j.Bytes(), j.Copied())
 	}
-	check(t, w.Enqueue("", []*pb.Location{file}, cloud))
-	waitJob(t, w, "conflict")
+
+	check(t, w.Enqueue(ctx, "", []model.Location{fileLoc}, cloudLoc))
+	waitJob(t, ctx, w, "conflict")
+
 	check(t, os.WriteFile(filepath.Join(remote, "more"), []byte("remote"), 0600))
-	task := &pb.TaskView{
+	check(t, w.SaveTask(ctx, model.TaskInput{
 		Name:   "pull",
-		Source: cloud,
-		Target: nas,
+		Source: cloudLoc,
+		Target: nasLoc,
+	}))
+	taskID := findTaskID(t, ctx, w, "pull")
+
+	check(t, w.Enqueue(ctx, taskID, nil, model.Location{}))
+	if j := waitJob(t, ctx, w, "done"); j.Skipped() != 1 || j.Copied() != 1 {
+		t.Fatalf("unexpected task result: skipped=%d copied=%d", j.Skipped(), j.Copied())
 	}
-	check(t, w.SaveTask(task))
-	check(t, w.Enqueue(task.Id, nil, nil))
-	if j := waitJob(t, w, "done"); j.Skipped != 1 || j.Copied != 1 {
-		t.Fatal(j)
-	}
-	if err := w.SaveTask(&pb.TaskView{
+
+	if err := w.SaveTask(ctx, model.TaskInput{
 		Name:   "PULL",
-		Source: cloud,
-		Target: nas,
+		Source: cloudLoc,
+		Target: nasLoc,
 	}); err == nil {
 		t.Fatal("duplicate task accepted")
 	}
 
-	check(t, w.Enqueue(task.Id, nil, nil))
-	waitJob(t, w, "done")
+	check(t, w.Enqueue(ctx, taskID, nil, model.Location{}))
+	waitJob(t, ctx, w, "done")
 	before := gets.Load()
-	check(t, w.Enqueue(task.Id, nil, nil))
-	waitJob(t, w, "done")
+	check(t, w.Enqueue(ctx, taskID, nil, model.Location{}))
+	waitJob(t, ctx, w, "done")
 	if gets.Load() != before {
 		t.Fatal("unchanged ETag triggered another download")
 	}
-	view, err := w.Transfers("", task.Id, 2)
+
+	view, err := w.Transfers(ctx, "", taskID, 2)
 	check(t, err)
 	if len(view.Transfers) != 2 || view.NextBefore == "" {
 		t.Fatal(view)
@@ -142,49 +204,59 @@ func TestWorkspace(t *testing.T) {
 	if string(got) != "remote" {
 		t.Fatal("download mismatch")
 	}
-	check(t, os.WriteFile(filepath.Join(remote, file.Path), []byte("world"), 0600))
-	check(t, w.Enqueue(task.Id, nil, nil))
-	waitJob(t, w, "conflict")
-	if !errors.Is(w.Remove(src.Id), busy) {
+
+	check(t, os.WriteFile(filepath.Join(remote, fileLoc.Path), []byte("world"), 0600))
+	check(t, w.Enqueue(ctx, taskID, nil, model.Location{}))
+	waitJob(t, ctx, w, "conflict")
+	if !errors.Is(w.Remove(ctx, cloudID), model.ErrBusy) {
 		t.Fatal("removed source in use")
 	}
 
 	check(t, os.WriteFile(filepath.Join(remote, "blocked"), []byte("wait"), 0600))
-	block := &pb.Location{
-		SourceId: src.Id,
+	blockLoc := model.Location{
+		SourceID: cloudID,
 		Path:     "blocked",
 	}
-	check(t, w.Enqueue("", []*pb.Location{block}, nas))
-	j := waitJob(t, w, "running")
-	check(t, w.Cancel(j.Id))
-	waitJob(t, w, "canceled")
-	check(t, w.Retry(j.Id))
-	waitJob(t, w, "running")
+	check(t, w.Enqueue(ctx, "", []model.Location{blockLoc}, nasLoc))
+	j := waitJob(t, ctx, w, "running")
+	check(t, w.Cancel(ctx, string(j.ID())))
+	waitJob(t, ctx, w, "canceled")
+
+	check(t, w.Retry(ctx, string(j.ID())))
+	waitJob(t, ctx, w, "running")
 	check(t, w.Close())
-	w, err = Open(ctx, db, key, local)
+
+	w, err = NewWorkspace(ctx, deps)
 	check(t, err)
-	waitJob(t, w, "interrupted")
-	_, err = w.Files(ctx, cloud)
+	waitJob(t, ctx, w, "interrupted")
+
+	_, err = w.Files(ctx, cloudLoc)
 	check(t, err)
-	check(t, w.Clear(j.Id, false))
+	check(t, w.Clear(ctx, string(j.ID()), false))
 }
 
 func TestCrashRecovery(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "queue.db")
-	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
-	w, err := Open(t.Context(), db, key, "")
+	ctx := t.Context()
+	deps := newTestDeps(t, "")
+	w, err := NewWorkspace(ctx, deps)
 	check(t, err)
-	check(t, w.db.Update(func(tx *bolt.Tx) error {
-		return saveJob(tx, &pb.TransferView{
-			Id:     "unfinished",
-			Status: "running",
-		})
+
+	now := core.Now()
+	_, err = deps.Transfers.CreateTransfer(ctx, model.RebuildTransfer(model.TransferSnapshot{
+		ID:          "unfinished",
+		Status:      "running",
+		UpdatedMs:   time.Now().UnixMilli(),
+		DetailsJson: "[]",
+		CreateTime:  now,
+		UpdateTime:  now,
 	}))
+	check(t, err)
 	check(t, w.Close())
-	w, err = Open(t.Context(), db, key, "")
+
+	w, err = NewWorkspace(ctx, deps)
 	check(t, err)
 	defer w.Close()
-	waitJob(t, w, "interrupted")
+	waitJob(t, ctx, w, "interrupted")
 }
 
 func TestRedirect(t *testing.T) {
@@ -192,6 +264,7 @@ func TestRedirect(t *testing.T) {
 		http.Redirect(w, r, "/other", http.StatusFound)
 	}))
 	defer server.Close()
+
 	client, err := clientdav.NewClient(clientdav.Credentials{URL: server.URL})
 	check(t, err)
 	if _, err = client.List(t.Context(), "."); !errors.Is(err, clientdav.ErrRedirect) {

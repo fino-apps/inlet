@@ -15,7 +15,7 @@
 ## 运维与排查
 
 - 套件通过 DSM nginx 的 `/inlet/` 入口访问本机 `127.0.0.1:8082`。每次 API 请求校验 DSM 会话和 administrators 组，写请求另校验同源。401 / 403 时请重新通过 HTTPS 登录并从主菜单打开。
-- 套件中心可启动、停止和升级。服务停止后将 `/var/packages/inlet/var/` 整体备份，尤其是 `workspace.db` 和包含加密密钥的 `inlet.env`。升级仅补齐缺失的配置和密钥。不要把密钥放进日志或仓库。本次重构不迁移旧版数据。
+- 套件中心可启动、停止和升级。服务停止后将 `/var/packages/inlet/var/` 整体备份，尤其是 `inlet.db`（SQLite WAL 文件）和包含加密密钥的 `inlet.env`。升级仅补齐缺失的配置和密钥。不要把密钥放进日志或仓库。本次重构不迁移旧版数据。
 - 安装问题检查 `/var/log/synopkg.log`，运行问题检查 `journalctl -u pkguser-inlet.service -n 100`。窗口无法加载时检查端口占用、nginx 和浏览器中的 HTTPS 访问地址。
 - WebDAV 使用 Basic 认证。遇到重定向时检查路径和 AList / OpenList 存储的「本地代理」设置。上传先写同目录临时文件，再使用禁止覆盖的 WebDAV `MOVE` 发布。服务端需支持 MOVE 并遵守 `Overwrite: F`。下载及 NAS 重命名使用系统的原子无覆盖重命名，文件系统不支持时会报错。传输连续两分钟无进展会中止，上传发布失败后尝试清理临时文件。若进程被强制终止或清理失败，请在确认无任务运行后通过 File Station 或云盘管理端检查 `.inlet-part-*` 残留。
 - NAS 浏览和递归同步会排除 `@eaDir`、`#recycle`、`#snapshot` 等系统目录和传输临时文件。大目录使用虚拟滚动，排序与过滤仍基于当前目录的完整列表。
@@ -33,7 +33,7 @@ fino build --output=. --targets=api,service,frontend
 bash deploy/synology/build.sh
 ```
 
-生成契约见 [proto](proto/inlet/v1/inlet.proto)、[API 文档](docs/) 和 [OpenAPI](openapi/inlet/v1/inlet.yaml)。[RPC 实现](backend/internal/inlet/app/app.go) 适配请求，[工作区](backend/internal/inlet/domain/service/) 管理数据源、bbolt 存储和队列，[WebDAV 适配器](backend/internal/inlet/infra/webdav/) 处理网络访问。套件只装配 Fino HTTP 入口。前端使用生成的路由和客户端，构建时从 OpenAPI 派生类型，从 [品牌 SVG](frontend/brand/inlet.svg) 生成 Web 和套件图标。生成的开发工具页不参与产品构建。
+生成契约见 [proto](proto/inlet/v1/inlet.proto)、[API 文档](docs/) 和 [OpenAPI](openapi/inlet/v1/inlet.yaml)。[RPC 实现](backend/internal/inlet/app/app.go) 适配请求，[工作区](backend/internal/inlet/domain/service/) 基于 Fino 生成的 SQLite 仓储管理数据源和传输队列，[WebDAV 适配器](backend/internal/inlet/infra/webdav/) 处理网络访问，[凭据加密](backend/internal/inlet/infra/vault/) 处理 AES-GCM 加解密。套件只装配 Fino HTTP 入口。前端使用生成的路由和客户端，构建时从 OpenAPI 派生类型，从 [品牌 SVG](frontend/brand/inlet.svg) 生成 Web 和套件图标。生成的开发工具页不参与产品构建。
 
 本地验证使用隔离目录。本地模式无 DSM 校验，仅供可信开发机使用，不要开放到网络。
 

@@ -13,3 +13,63 @@ errorCode:
     description: app handler received a nil request
     countInSLA: false
     httpStatus: 400
+  - name: InletNotFound
+    code: 1011
+    message: '记录不存在，请刷新后重试'
+    description: requested source, task, transfer, or file was not found
+    countInSLA: false
+    httpStatus: 404
+  - name: InletInvalidArgument
+    code: 1021
+    message: '请检查名称、目录和传输方向'
+    description: request parameters or location failed domain validation
+    countInSLA: false
+    httpStatus: 400
+  - name: InletBusy
+    code: 1031
+    message: '仍有任务使用此数据源，或传输正在进行'
+    description: resource is referenced by active tasks or transfers
+    countInSLA: false
+    httpStatus: 409
+  - name: InletConflict
+    code: 1032
+    message: '同名文件或目录已存在'
+    description: target file or directory already exists
+    countInSLA: false
+    httpStatus: 409
+  - name: InletNameConflict
+    code: 1033
+    message: '名称已被使用，请更换名称'
+    description: source or task name is already in use
+    countInSLA: false
+    httpStatus: 409
+  - name: InletPermissionDenied
+    code: 1041
+    message: '请在 DSM 共享文件夹权限中为「系统内部用户」inlet 授予读写权限'
+    description: permission denied accessing local DSM shared folder
+    countInSLA: false
+    httpStatus: 403
+  - name: InletPasswordRequired
+    code: 1042
+    message: '更改地址或账号时请重新输入密码'
+    description: password must be re-entered when changing WebDAV URL or username
+    countInSLA: false
+    httpStatus: 400
+  - name: InletTaskLocationChanged
+    code: 1043
+    message: '任务目录已变更，请从任务列表重新运行'
+    description: task source or target changed since the transfer job was created
+    countInSLA: false
+    httpStatus: 400
+  - name: InletCredentialKeyInvalid
+    code: 1051
+    message: '连接密钥无效，请恢复原密钥'
+    description: WebDAV credential key could not decrypt stored secret
+    countInSLA: true
+    httpStatus: 500
+  - name: InletOperationFailed
+    code: 1052
+    message: '操作失败，请稍后重试'
+    description: unexpected internal error during inlet operation
+    countInSLA: true
+    httpStatus: 500

@@ -1,0 +1,24 @@
+{
+  "title": "inlet.Fingerprint",
+  "description": "远端文件指纹缓存模型，仅在存在强 ETag 时复用 SHA-256 校验结果。",
+  "type": "object",
+  "properties": {
+    "createTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "digestHash": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    },
+    "updateTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "versionHash": {
+      "type": "string"
+    }
+  }
+}
