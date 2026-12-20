@@ -12,7 +12,25 @@ import (
 	"github.com/fino-io/core/go/fino/core"
 )
 
-const historyRetentionDays = 30
+const (
+	historyRetentionDays   = 30
+	maxDownloadConcurrency = 3
+	maxUploadConcurrency   = 3
+)
+
+type transferDirection string
+
+const (
+	directionDownload transferDirection = "download"
+	directionUpload   transferDirection = "upload"
+)
+
+type activeTransfer struct {
+	snap      *model.TransferSnapshot
+	bytes     *atomic.Int64
+	cancel    context.CancelFunc
+	direction transferDirection
+}
 
 var transferUpdateMask = []string{
 	"status",
@@ -51,10 +69,9 @@ type Workspace struct {
 	stop         context.CancelFunc
 	done         chan struct{}
 	failure      chan error
+	wg           sync.WaitGroup
 	mu           sync.Mutex
-	current      *model.TransferSnapshot
-	bytes        *atomic.Int64
-	cancel       context.CancelFunc
+	running      map[string]*activeTransfer
 }
 
 func NewWorkspace(ctx context.Context, deps WorkspaceDeps) (*Workspace, error) {
@@ -78,6 +95,7 @@ func NewWorkspace(ctx context.Context, deps WorkspaceDeps) (*Workspace, error) {
 		stop:         stop,
 		done:         make(chan struct{}),
 		failure:      make(chan error, 1),
+		running:      make(map[string]*activeTransfer),
 	}
 
 	if err := w.recoverInterrupted(ctx); err != nil {
@@ -97,6 +115,7 @@ func NewWorkspace(ctx context.Context, deps WorkspaceDeps) (*Workspace, error) {
 func (w *Workspace) Close() error {
 	w.stop()
 	<-w.done
+	w.wg.Wait()
 	return nil
 }
 

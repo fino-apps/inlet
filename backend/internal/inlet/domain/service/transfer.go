@@ -35,9 +35,12 @@ func (r *transfer) phase(phase, name string, size int64) *atomic.Int64 {
 	r.job.Current = name
 	r.job.FileSize = size
 	r.job.DetailsJson = model.EncodeDetails(r.details)
+	id := string(r.job.ID)
 	r.workspace.mu.Lock()
-	r.workspace.current = cloneTransferSnapshot(r.job)
-	r.workspace.bytes = count
+	if active := r.workspace.running[id]; active != nil {
+		active.snap = cloneTransferSnapshot(r.job)
+		active.bytes = count
+	}
 	r.workspace.mu.Unlock()
 	return count
 }

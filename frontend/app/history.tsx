@@ -285,9 +285,10 @@ export function History({
   if (error || !data) return <State error={error} retry={refetch} />;
   const next = data.nextBefore;
   const current = !taskId && pages.length === 1 ? data.running : undefined;
-  const jobs = current
-    ? [current, ...items.filter((j) => j.id !== current.id)]
-    : items;
+  const jobs =
+    current && !items.some((j) => j.id === current.id)
+      ? [current, ...items]
+      : items;
   const showBar = pages.length > 1 || !!next;
   return (
     <>

@@ -62,20 +62,28 @@ func (w *Workspace) Transfers(ctx context.Context, before, task string, limit in
 	out := &model.TransferList{
 		Transfers: make([]*model.Transfer, 0, len(page.Items)),
 	}
-	if w.current != nil {
-		snap := *w.current
-		if w.bytes != nil {
-			snap.FileBytes = w.bytes.Load()
+	activeByID := make(map[model.TransferID]*model.Transfer, len(w.running))
+	for _, active := range w.running {
+		if active.snap == nil {
+			continue
+		}
+		snap := *active.snap
+		if active.bytes != nil {
+			snap.FileBytes = active.bytes.Load()
 			if snap.Phase != "verify_local" {
 				snap.Bytes += snap.FileBytes
 			}
 		}
-		out.Running = model.RebuildTransfer(snap)
+		t := model.RebuildTransfer(snap)
+		activeByID[t.ID()] = t
+		if out.Running == nil || t.UpdatedMs() >= out.Running.UpdatedMs() {
+			out.Running = t
+		}
 	}
 
 	for _, j := range page.Items {
-		if out.Running != nil && j.ID() == out.Running.ID() {
-			out.Transfers = append(out.Transfers, out.Running)
+		if running, ok := activeByID[j.ID()]; ok {
+			out.Transfers = append(out.Transfers, running)
 			continue
 		}
 		out.Transfers = append(out.Transfers, j)

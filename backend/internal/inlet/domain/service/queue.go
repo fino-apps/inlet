@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/fino-apps/inlet/backend/internal/inlet/domain/model"
@@ -118,8 +119,8 @@ func (w *Workspace) Cancel(ctx context.Context, id string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if w.current != nil && string(w.current.ID) == id {
-		w.cancel()
+	if active := w.running[id]; active != nil {
+		active.cancel()
 		return nil
 	}
 
@@ -191,32 +192,116 @@ func (w *Workspace) Retry(ctx context.Context, id string) error {
 	return nil
 }
 
-func (w *Workspace) next(ctx context.Context) (*model.TransferSnapshot, context.Context, error) {
+type scheduledJob struct {
+	job *model.TransferSnapshot
+	run context.Context
+}
+
+func (w *Workspace) transferDirection(ctx context.Context, targetSourceID string) transferDirection {
+	src, err := w.sources.GetSource(ctx, model.SourceID(targetSourceID))
+	if err == nil && !src.IsLocal() {
+		return directionUpload
+	}
+	return directionDownload
+}
+
+func directionLimit(dir transferDirection) int {
+	if dir == directionUpload {
+		return maxUploadConcurrency
+	}
+	return maxDownloadConcurrency
+}
+
+func cleanTransferPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" || p == "." {
+		return "."
+	}
+	return path.Clean(strings.TrimPrefix(p, "/"))
+}
+
+func targetPathsOverlap(sourceID, a, targetID, b string) bool {
+	if sourceID != targetID {
+		return false
+	}
+
+	pa := cleanTransferPath(a)
+	pb := cleanTransferPath(b)
+	if pa == "." || pb == "." || pa == pb {
+		return true
+	}
+	return strings.HasPrefix(pa, pb+"/") || strings.HasPrefix(pb, pa+"/")
+}
+
+func (w *Workspace) hasTargetConflict(targetSourceID, targetPath string) bool {
+	for _, active := range w.running {
+		if active.snap == nil {
+			continue
+		}
+		if targetPathsOverlap(active.snap.TargetSourceId, active.snap.TargetPath, targetSourceID, targetPath) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *Workspace) nextBatch(ctx context.Context) ([]scheduledJob, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
 	jobs, err := w.listAllTransfers(ctx)
 	if err != nil {
-		return nil, ctx, err
+		return nil, err
 	}
 
+	counts := map[transferDirection]int{}
+	for _, active := range w.running {
+		counts[active.direction]++
+	}
+
+	var started []scheduledJob
 	// ListTransfers returns newest first; process queued jobs in FIFO order.
 	slices.Reverse(jobs)
 	for _, j := range jobs {
 		if j.Status() != "queued" {
 			continue
 		}
+
+		dir := w.transferDirection(ctx, j.TargetSourceId())
+		if counts[dir] >= directionLimit(dir) {
+			continue
+		}
+		if w.hasTargetConflict(j.TargetSourceId(), j.TargetPath()) {
+			continue
+		}
+
 		snap := j.Snapshot()
 		snap.Status = "running"
 		snap.Phase = "scan"
 		if err := w.updateTransfer(ctx, &snap); err != nil {
-			return nil, ctx, err
+			return started, err
 		}
-		ctx, w.cancel = context.WithCancel(ctx)
-		w.current = cloneTransferSnapshot(&snap)
-		return &snap, ctx, nil
+
+		runCtx, cancel := context.WithCancel(ctx)
+		w.running[string(snap.ID)] = &activeTransfer{
+			snap:      cloneTransferSnapshot(&snap),
+			cancel:    cancel,
+			direction: dir,
+		}
+		counts[dir]++
+		started = append(started, scheduledJob{
+			job: &snap,
+			run: runCtx,
+		})
 	}
-	return nil, ctx, nil
+	return started, nil
+}
+
+func (w *Workspace) reportFailure(err error) {
+	select {
+	case w.failure <- err:
+	default:
+	}
 }
 
 func (w *Workspace) Failure() <-chan error {
@@ -227,57 +312,65 @@ func (w *Workspace) worker(ctx context.Context) {
 	defer close(w.done)
 
 	for ctx.Err() == nil {
-		job, run, err := w.next(ctx)
+		batch, err := w.nextBatch(ctx)
+		for _, item := range batch {
+			w.wg.Add(1)
+			go w.runJob(ctx, item.job, item.run)
+		}
 		if err != nil {
-			w.failure <- err
+			w.reportFailure(err)
 			return
 		}
 
-		if job == nil {
-			select {
-			case <-ctx.Done():
-				return
-			case <-w.wake:
-			}
-			continue
-		}
-
-		var details []string
-		if existing := model.RebuildTransfer(*job).Details(); len(existing) > 0 {
-			details = existing
-		}
-		r := transfer{
-			job:       job,
-			details:   details,
-			workspace: w,
-		}
-		r.execute(run)
-		job.DetailsJson = model.EncodeDetails(r.details)
-
-		w.mu.Lock()
-		switch {
-		case ctx.Err() != nil:
-			job.Status = "interrupted"
-		case run.Err() != nil:
-			job.Status = "canceled"
-		case job.Failed > 0:
-			job.Status = "failed"
-		case job.Conflicts > 0:
-			job.Status = "conflict"
-		default:
-			job.Status = "done"
-		}
-		w.cancel()
-		w.current = nil
-		w.bytes = nil
-		err = w.updateTransfer(context.Background(), job)
-		if err == nil && !model.RebuildTransfer(*job).IsActive() {
-			err = w.pruneFinished(context.Background(), false)
-		}
-		w.mu.Unlock()
-		if err != nil {
-			w.failure <- err
+		select {
+		case <-ctx.Done():
 			return
+		case <-w.wake:
 		}
 	}
+}
+
+func (w *Workspace) runJob(ctx context.Context, job *model.TransferSnapshot, run context.Context) {
+	defer w.wg.Done()
+
+	var details []string
+	if existing := model.RebuildTransfer(*job).Details(); len(existing) > 0 {
+		details = existing
+	}
+	r := transfer{
+		job:       job,
+		details:   details,
+		workspace: w,
+	}
+	r.execute(run)
+	job.DetailsJson = model.EncodeDetails(r.details)
+
+	w.mu.Lock()
+	switch {
+	case ctx.Err() != nil:
+		job.Status = "interrupted"
+	case run.Err() != nil:
+		job.Status = "canceled"
+	case job.Failed > 0:
+		job.Status = "failed"
+	case job.Conflicts > 0:
+		job.Status = "conflict"
+	default:
+		job.Status = "done"
+	}
+	id := string(job.ID)
+	if active := w.running[id]; active != nil {
+		active.cancel()
+		delete(w.running, id)
+	}
+	err := w.updateTransfer(context.Background(), job)
+	if err == nil && !model.RebuildTransfer(*job).IsActive() {
+		err = w.pruneFinished(context.Background(), false)
+	}
+	w.mu.Unlock()
+	if err != nil {
+		w.reportFailure(err)
+		return
+	}
+	w.notify()
 }
