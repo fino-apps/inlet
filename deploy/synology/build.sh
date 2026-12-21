@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version=${1:-2.0.0-3}
+version=${1:-0.2.0-1}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]] || exit 2
 command -v zig >/dev/null || { printf 'Zig is required to build the DSM package.\n' >&2; exit 1; }
 export COPYFILE_DISABLE=1 LC_ALL=C

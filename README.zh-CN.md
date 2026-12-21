@@ -29,7 +29,7 @@
 
 **环境要求：** x86_64 架构、DSM `7.2-72806` 或更高版本。
 
-1. 在「套件中心 → 手动安装」中选择 `.fino/release/inlet-2.0.0-3-dsm7-x86_64.spk`。以管理员身份通过 HTTPS 登录，从主菜单打开 **Inlet**。
+1. 在「套件中心 → 手动安装」中选择 Release 下载的（或本地 `.fino/release/` 生成的）`inlet-<version>-dsm7-x86_64.spk`。以管理员身份通过 HTTPS 登录，从主菜单打开 **Inlet**。
 2. 在「控制面板 → 共享文件夹 → 编辑 → 权限」中切换至「系统内部用户」，为 `inlet` 授予所需目录的读写权限（仅作上传来源时可只读）。返回 Inlet 重新检测并添加目录。
 3. 添加 WebDAV 连接，填写名称、完整地址（如 `https://cloud.example.com/dav/`）、用户名与密码。编辑名称时密码留空沿用原值；修改地址或用户名须重新输入密码。
 4. 选中文件或目录拖至对侧，或点击选中栏中的「复制到云盘 / 复制到 NAS」。快捷键：`Enter` / 双击进入目录，`F2` 重命名，`Delete` 确认删除，`Esc` 取消选择。
@@ -45,7 +45,7 @@
 
 ## 开发与构建
 
-**依赖：** Go `1.26.11+`、Fino、`protoc-gen-go`、`protoc-gen-go-grpc`、Node.js `20.19+`（或 `22.12+`）、`npm`、OpenSSL 和 `tar`（构建 SPK 另需 `zig`）。
+**依赖：** Go `1.27.5+`、Fino、`protoc-gen-go`、`protoc-gen-go-grpc`、Node.js `20.19+`（或 `22.12+`）、`npm`、OpenSSL 和 `tar`（构建 SPK 另需 `zig`）。
 
 ```sh
 fino doctor --output=. --targets=api,service,frontend

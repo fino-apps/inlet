@@ -29,7 +29,7 @@ A compact dual-pane file manager and background transfer tool for Synology DSM. 
 
 **Requirements:** x86_64 Synology NAS running DSM `7.2-72806` or later.
 
-1. Open **Package Center → Manual Install** and upload `.fino/release/inlet-2.0.0-3-dsm7-x86_64.spk`. Sign in as an administrator over HTTPS and open **Inlet** from the main menu.
+1. Open **Package Center → Manual Install** and upload `inlet-<version>-dsm7-x86_64.spk` from the release page (or `.fino/release/` when built locally). Sign in as an administrator over HTTPS and open **Inlet** from the main menu.
 2. In **Control Panel → Shared Folder → Edit → Permissions**, switch to **System internal user** and grant `inlet` read/write (or read-only for upload-only sources) access to the target folders. Return to Inlet, re-detect, and add your folders.
 3. Add a WebDAV connection with its name, full URL (e.g., `https://cloud.example.com/dav/`), username, and password. Leave the password blank when editing only the name; changing the URL or username requires re-entering it.
 4. Select items and drag them to the opposite pane, or use the **Copy** button in the selection bar. Shortcuts: `Enter` / double-click to open, `F2` to rename, `Delete` to confirm deletion, `Esc` to clear selection.
@@ -45,7 +45,7 @@ A compact dual-pane file manager and background transfer tool for Synology DSM. 
 
 ## Development
 
-**Prerequisites:** Go `1.26.11+`, Fino, `protoc-gen-go`, `protoc-gen-go-grpc`, Node.js `20.19+` (or `22.12+`), `npm`, OpenSSL, and `tar` (plus `zig` for building the SPK).
+**Prerequisites:** Go `1.27.5+`, Fino, `protoc-gen-go`, `protoc-gen-go-grpc`, Node.js `20.19+` (or `22.12+`), `npm`, OpenSSL, and `tar` (plus `zig` for building the SPK).
 
 ```sh
 fino doctor --output=. --targets=api,service,frontend
