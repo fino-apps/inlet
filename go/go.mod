@@ -1,6 +1,6 @@
 module github.com/fino-apps/inlet/go
 
-go 1.26.11
+go 1.27.5
 
 require (
 	github.com/fino-io/core/go v0.0.0-20261117055404-d850525540af
