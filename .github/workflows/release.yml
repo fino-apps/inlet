@@ -6,12 +6,18 @@ on:
       - "v*.*.*"
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
     name: Build & Release SPK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,19 +27,40 @@ jobs:
         shell: bash
         run: |
           tag="${GITHUB_REF_NAME}"
-          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Tag '$tag' does not match vx.x.x" >&2
+          if [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-([1-9][0-9]*))?$ ]]; then
+            base_version="${BASH_REMATCH[1]}"
+            revision="${BASH_REMATCH[3]:-1}"
+            spk_version="${base_version}-${revision}"
+          else
+            echo "::error::Tag '$tag' does not match vX.Y.Z or vX.Y.Z-N (N >= 1)" >&2
             exit 1
           fi
-          spk_version="${tag#v}-1"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "spk_version=${spk_version}" >> "$GITHUB_OUTPUT"
+
+      - name: Check existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          if response="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>&1)"; then
+            if [[ "$response" != "true" ]]; then
+              echo "::error::Release ${GITHUB_REF_NAME} is already published."
+              exit 1
+            fi
+          elif [[ "$response" != *"release not found"* ]]; then
+            printf '%s\n' "$response" >&2
+            exit 1
+          fi
 
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          cache-dependency-path: |
+            go/go.sum
+            backend/go.sum
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -52,14 +79,21 @@ jobs:
       - name: Build Synology DSM 7 SPK
         run: bash deploy/synology/build.sh "${{ steps.version.outputs.spk_version }}"
 
-      - name: Generate checksums
+      - name: Verify artifact and generate checksums
         working-directory: .fino/release
-        run: sha256sum "inlet-${{ steps.version.outputs.spk_version }}-dsm7-x86_64.spk" > checksums.txt
+        shell: bash
+        run: |
+          asset="inlet-${{ steps.version.outputs.spk_version }}-dsm7-x86_64.spk"
+          test -f "$asset"
+          sha256sum "$asset" > checksums.txt
+          sha256sum -c checksums.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: Release ${{ github.ref_name }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             .fino/release/inlet-${{ steps.version.outputs.spk_version }}-dsm7-x86_64.spk
             .fino/release/checksums.txt
