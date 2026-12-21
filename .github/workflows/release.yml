@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Validate tag and resolve version
         id: version
@@ -88,11 +90,27 @@ jobs:
           sha256sum "$asset" > checksums.txt
           sha256sum -c checksums.txt
 
+      - name: Generate changelog
+        shell: bash
+        run: |
+          previous_tag="$(git describe --tags --abbrev=0 --match "v*" HEAD^ 2>/dev/null || true)"
+          echo "Generating changelog from ${previous_tag:-<root>} to HEAD"
+
+          {
+            echo "Changes in this release:"
+            echo
+            if [[ -z "$previous_tag" ]]; then
+              git log --format="- %s (%h)"
+            else
+              git log "${previous_tag}..HEAD" --format="- %s (%h)"
+            fi
+          } > changelog.txt
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: Release ${{ github.ref_name }}
-          generate_release_notes: true
+          body_path: changelog.txt
           fail_on_unmatched_files: true
           files: |
             .fino/release/inlet-${{ steps.version.outputs.spk_version }}-dsm7-x86_64.spk
