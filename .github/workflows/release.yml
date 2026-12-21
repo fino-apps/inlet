@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Release SPK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate tag and resolve version
+        id: version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Tag '$tag' does not match vx.x.x" >&2
+            exit 1
+          fi
+          spk_version="${tag#v}-1"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "spk_version=${spk_version}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build Synology DSM 7 SPK
+        run: bash deploy/synology/build.sh "${{ steps.version.outputs.spk_version }}"
+
+      - name: Generate checksums
+        working-directory: .fino/release
+        run: sha256sum "inlet-${{ steps.version.outputs.spk_version }}-dsm7-x86_64.spk" > checksums.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            .fino/release/inlet-${{ steps.version.outputs.spk_version }}-dsm7-x86_64.spk
+            .fino/release/checksums.txt
