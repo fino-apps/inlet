@@ -75,3 +75,7 @@ In another terminal, start the frontend dev server (proxies API requests to `127
 ```sh
 cd frontend && npm run dev
 ```
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
