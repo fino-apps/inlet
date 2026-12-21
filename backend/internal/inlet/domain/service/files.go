@@ -35,10 +35,10 @@ func openRoot(dir string) (*os.Root, error) {
 	f, err := root.Open(".")
 	if err == nil {
 		_, err = f.ReadDir(1)
-		f.Close()
+		_ = f.Close()
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
-		root.Close()
+		_ = root.Close()
 		return nil, model.ErrDenied
 	}
 
@@ -76,7 +76,7 @@ func (w *Workspace) drive(ctx context.Context, loc model.Location) (drive, error
 
 func (d drive) close() {
 	if d.local != nil {
-		d.local.Close()
+		_ = d.local.Close()
 	}
 }
 
@@ -202,7 +202,7 @@ func (d drive) copyTo(ctx context.Context, to drive, file webdav.Entry, target s
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		return to.remote.Upload(ctx, path.Dir(target), path.Base(target), io.TeeReader(f, counter(progress)), file.Size)
 	}
 
@@ -211,7 +211,7 @@ func (d drive) copyTo(ctx context.Context, to drive, file webdav.Entry, target s
 	if err != nil {
 		return err
 	}
-	defer to.local.Remove(tmp)
+	defer func() { _ = to.local.Remove(tmp) }()
 
 	_, err = d.remote.Download(ctx, file, io.MultiWriter(f, counter(progress)))
 	if err == nil {

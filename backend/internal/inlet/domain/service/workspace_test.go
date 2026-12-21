@@ -117,7 +117,7 @@ func TestWorkspace(t *testing.T) {
 	deps := newTestDeps(t, local)
 	w, err := NewWorkspace(ctx, deps)
 	check(t, err)
-	defer func() { w.Close() }()
+	defer func() { _ = w.Close() }()
 
 	check(t, w.AddRoot(ctx, local))
 	if w.AddRoot(ctx, remote) == nil {
@@ -255,7 +255,7 @@ func TestCrashRecovery(t *testing.T) {
 
 	w, err = NewWorkspace(ctx, deps)
 	check(t, err)
-	defer w.Close()
+	defer func() { _ = w.Close() }()
 	waitJob(t, ctx, w, "interrupted")
 }
 

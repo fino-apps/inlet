@@ -35,6 +35,7 @@ func NewAESGCMVault(encodedKey string) (*AESGCMVault, error) {
 }
 
 func (v *AESGCMVault) Seal(plaintext, aad []byte) []byte {
+	// #nosec G407 -- cipher.NewGCMWithRandomNonce generates the nonce internally and requires nil.
 	return v.aead.Seal(nil, nil, plaintext, aad)
 }
 

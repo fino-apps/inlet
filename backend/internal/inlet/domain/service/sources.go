@@ -64,7 +64,7 @@ func (w *Workspace) AddRoot(ctx context.Context, dir string) error {
 	if err != nil {
 		return model.ErrDenied
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 
 	id := model.SourceID("nas:" + dir)
 	if err := w.ensureUniqueSourceName(ctx, id, dir); err != nil {

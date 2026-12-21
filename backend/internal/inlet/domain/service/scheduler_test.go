@@ -124,7 +124,7 @@ func TestDirectionalParallelScheduling(t *testing.T) {
 
 	w, err := NewWorkspace(ctx, deps)
 	check(t, err)
-	defer w.Close()
+	defer func() { _ = w.Close() }()
 
 	check(t, w.AddRoot(ctx, local))
 	check(t, w.Connect(ctx, model.ConnectInput{

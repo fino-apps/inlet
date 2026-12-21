@@ -65,7 +65,7 @@ func (r *SourceRepoImpl) ListSources(ctx context.Context, query model.ListSource
 		if countErr != nil {
 			return model.ListSourceResult{}, fmt.Errorf("count sources: %w", countErr)
 		}
-		totalCount = int32(total)
+		totalCount = clampInt32(total)
 	}
 
 	nextPageToken := ""

@@ -65,7 +65,7 @@ func (r *FingerprintRepoImpl) ListFingerprints(ctx context.Context, query model.
 		if countErr != nil {
 			return model.ListFingerprintResult{}, fmt.Errorf("count fingerprints: %w", countErr)
 		}
-		totalCount = int32(total)
+		totalCount = clampInt32(total)
 	}
 
 	nextPageToken := ""

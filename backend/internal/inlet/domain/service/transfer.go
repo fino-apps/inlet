@@ -180,7 +180,7 @@ func (r *transfer) compare(ctx context.Context, a, b webdav.Entry) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	count := r.phase("verify_local", a.ID, a.Size)
 	h := sha256.New()

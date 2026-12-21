@@ -162,7 +162,7 @@ func (c *Client) Mkdir(ctx context.Context, parent, name string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusCreated {
 		return "", statusError("create directory", res.StatusCode)
 	}
@@ -177,7 +177,7 @@ func (c *Client) Upload(ctx context.Context, parent, name string, file io.Reader
 	defer stop()
 	res, err := c.request(transfer, http.MethodPut, id, io.TeeReader(file, &touch), size)
 	if err == nil {
-		res.Body.Close()
+		_ = res.Body.Close()
 		if res.StatusCode == http.StatusPreconditionFailed {
 			return fs.ErrExist
 		}
@@ -247,7 +247,7 @@ func (c *Client) Download(ctx context.Context, entry Entry, file io.Writer) (Dow
 	if err != nil {
 		return DownloadResult{}, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
 		return DownloadResult{}, statusError("download file", res.StatusCode)
 	}
@@ -310,7 +310,7 @@ func (c *Client) ChangeFile(ctx context.Context, parent, name, newName string) e
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusPreconditionFailed {
 		return fs.ErrExist
 	}

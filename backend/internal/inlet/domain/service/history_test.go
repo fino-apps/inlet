@@ -26,7 +26,7 @@ func TestBatchAndHistory(t *testing.T) {
 	deps := newTestDeps(t, dir)
 	w, err := NewWorkspace(ctx, deps)
 	check(t, err)
-	defer w.Close()
+	defer func() { _ = w.Close() }()
 	<-w.done
 
 	liveCtx := t.Context()
@@ -120,7 +120,7 @@ func TestBatchAndHistory(t *testing.T) {
 func TestNASProtection(t *testing.T) {
 	root, err := os.OpenRoot(t.TempDir())
 	check(t, err)
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 
 	for _, name := range []string{"@eaDir", "#snapshot", "#recycle", ".inlet-part-test"} {
 		check(t, root.Mkdir(name, 0700))

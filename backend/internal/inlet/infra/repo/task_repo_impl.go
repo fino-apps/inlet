@@ -65,7 +65,7 @@ func (r *TaskRepoImpl) ListTasks(ctx context.Context, query model.ListTaskQuery)
 		if countErr != nil {
 			return model.ListTaskResult{}, fmt.Errorf("count tasks: %w", countErr)
 		}
-		totalCount = int32(total)
+		totalCount = clampInt32(total)
 	}
 
 	nextPageToken := ""

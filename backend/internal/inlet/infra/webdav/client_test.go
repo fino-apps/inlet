@@ -103,7 +103,7 @@ func TestPublishFailureCleansTemporaryFile(t *testing.T) {
 				if !strings.HasPrefix(temporary, "/dav/.inlet-part-") || r.Header.Get("If-None-Match") != "*" {
 					t.Error("unsafe upload")
 				}
-				io.Copy(io.Discard, r.Body)
+				_, _ = io.Copy(io.Discard, r.Body)
 				w.WriteHeader(201)
 			case "MOVE":
 				if r.URL.Path != temporary || r.Header.Get("Overwrite") != "F" || !strings.HasSuffix(r.Header.Get("Destination"), "/dav/file") {
@@ -130,7 +130,7 @@ func TestPublishFailureCleansTemporaryFile(t *testing.T) {
 
 func TestDownloadStall(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("x"))
+		_, _ = w.Write([]byte("x"))
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	}))
@@ -191,13 +191,13 @@ func TestDownloadVerifiesDAVVersionOnETagMismatch(t *testing.T) {
 				switch r.Method {
 				case http.MethodGet:
 					w.Header().Set("ETag", tt.getTag)
-					io.WriteString(w, contents)
+					_, _ = io.WriteString(w, contents)
 				case "PROPFIND":
 					if tt.statTag == "" || r.Header.Get("Depth") != "0" || r.Header.Get("Cache-Control") != "no-cache" {
 						t.Errorf("unexpected metadata request with Depth %q and Cache-Control %q", r.Header.Get("Depth"), r.Header.Get("Cache-Control"))
 					}
 					w.WriteHeader(http.StatusMultiStatus)
-					fmt.Fprintf(w, `<D:multistatus xmlns:D="DAV:"><D:response><D:propstat><D:prop>
+					_, _ = fmt.Fprintf(w, `<D:multistatus xmlns:D="DAV:"><D:response><D:propstat><D:prop>
 <D:getetag>%s</D:getetag><D:getcontentlength>%d</D:getcontentlength><D:getlastmodified>%s</D:getlastmodified>
 </D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>`, tt.statTag, len(contents), date)
 				default:

@@ -363,9 +363,10 @@ func (w *Workspace) runJob(ctx context.Context, job *model.TransferSnapshot, run
 		active.cancel()
 		delete(w.running, id)
 	}
-	err := w.updateTransfer(context.Background(), job)
+	persistCtx := context.WithoutCancel(ctx)
+	err := w.updateTransfer(persistCtx, job)
 	if err == nil && !model.RebuildTransfer(*job).IsActive() {
-		err = w.pruneFinished(context.Background(), false)
+		err = w.pruneFinished(persistCtx, false)
 	}
 	w.mu.Unlock()
 	if err != nil {

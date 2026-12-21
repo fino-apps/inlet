@@ -44,7 +44,7 @@ func Rename(root *os.Root, from, name string) error {
 	if err != nil {
 		return err
 	}
-	defer parent.Close()
+	defer func() { _ = parent.Close() }()
 
 	err = rename(int(parent.Fd()), path.Base(from), name)
 	if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EINVAL) {

@@ -65,7 +65,7 @@ func (r *TransferRepoImpl) ListTransfers(ctx context.Context, query model.ListTr
 		if countErr != nil {
 			return model.ListTransferResult{}, fmt.Errorf("count transfers: %w", countErr)
 		}
-		totalCount = int32(total)
+		totalCount = clampInt32(total)
 	}
 
 	nextPageToken := ""

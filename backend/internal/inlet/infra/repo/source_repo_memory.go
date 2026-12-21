@@ -68,7 +68,7 @@ func (r *MemorySourceRepo) ListSources(ctx context.Context, query model.ListSour
 
 	var totalCount int32
 	if !query.SkipTotalCount {
-		totalCount = int32(len(snapshots))
+		totalCount = clampInt32(int64(len(snapshots)))
 	}
 
 	afterID, pageSize, binding, err := pagination.ResolveKeyset(r.pageTokenCodec, query.PageToken, query.PageSize, "source", query.Filter)
